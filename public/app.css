@@ -287,6 +287,9 @@ label.check input { width: auto; }
 /* ---- preview Fit / Fill ------------------------------------------------ */
 .thumbs-fit .thumb { background: #000; }
 .thumbs-fit .thumb img, .thumbs-fit .thumb video { object-fit: contain; }
+/* A video playing in its tile always shows the whole frame, in Fit or Fill. */
+.thumb.playing { background: #000; }
+.thumb.playing video { object-fit: contain; }
 .fit-seg .seg-btn { min-width: 56px; }
 @media (max-width: 720px) {
   .toolbar-right .fit-seg { width: 100%; }

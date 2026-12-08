@@ -520,7 +520,7 @@
               h("div", {}, h("strong", {}, c.name), h("span", { class: "muted" }, ` · ${ads.length} ad${ads.length === 1 ? "" : "s"} waiting for your OK`),
                 h("div", { class: "mono muted", style: "font-size:12px;margin-top:4px" }, "In ", folders.map((f, i) => [i ? ", " : "", h("a", { href: `#/c/${enc(c.slug)}${f ? "/f/" + enc(f) : ""}` }, f || "the main folder")]))),
               h("button", { class: "btn small primary", type: "button", onclick: send }, `📤 Send all ${ads.length} to ${c.name}`)),
-            h("div", { class: "grid held-grid" }, ads.slice(0, 8).map((a) => tile(c.slug, { ...a, folder: a.folder }, true))),
+            h("div", { class: "grid held-grid" + ((loadPrefs().fit || "fit") === "fit" ? " thumbs-fit" : "") }, ads.slice(0, 8).map((a) => tile(c.slug, { ...a, folder: a.folder }, true))),
             ads.length > 8 ? h("p", { class: "muted", style: "margin:10px 0 0" }, `And ${ads.length - 8} more in the folders above.`) : null);
         }));
     }).catch(() => box.remove());
