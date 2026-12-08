@@ -13,7 +13,7 @@ Client review portal for Genvyd. Separate from the marketing site (`genvyd-websi
   token, so only the Worker can read it. The Worker proxies media with Range support.
 - `public/`: plain HTML, CSS, JS. No build step. Hash routing.
 - `migrations/`: D1 schema. `npm run deploy` applies migrations then deploys.
-  0002 campaigns, 0003 item_tags, 0004 notify_state, 0005 files/views/email_alerts, 0006 members.welcomed_at, 0007 hidden, 0008 copy_items/copy_campaigns, 0009 rebuilds item_status to allow the 'rejected' (No) status, 0010 copy_items.ad_path/source + copy_imports, 0011 file_ids/file_renames + comments.parent_id, 0012 copy_items.card, 0013 campaign_summaries + campaign_events (append only), 0014 campaign_summaries.covered, 0015 results_views, 0016 invoices + portal_settings, 0017 invoices.stripe_* + stripe_state. All keep existing data.
+  0002 campaigns, 0003 item_tags, 0004 notify_state, 0005 files/views/email_alerts, 0006 members.welcomed_at, 0007 hidden, 0008 copy_items/copy_campaigns, 0009 rebuilds item_status to allow the 'rejected' (No) status, 0010 copy_items.ad_path/source + copy_imports, 0011 file_ids/file_renames + comments.parent_id, 0012 copy_items.card, 0013 campaign_summaries + campaign_events (append only), 0014 campaign_summaries.covered, 0015 results_views, 0016 invoices + portal_settings, 0017 invoices.stripe_* + stripe_state, 0018 files.held/released_at/released_by. All keep existing data.
 
 ## Roles
 
@@ -70,6 +70,23 @@ emailed `activity.id` (stored in `notify_state`, migration 0004) via Resend
 (`RESEND_API_KEY` secret, `NOTIFY_TO`, `NOTIFY_FROM`). First run only initializes, so
 old history is never sent. A failed send does not advance the pointer. Comment text is
 HTML-escaped. Admin page has Send test email (`POST /api/admin/notify-test`).
+
+## Hold new work until Genvyd sends it
+
+Migration 0018: `files.held`, `released_at`, `released_by`. `registerFiles()` stores new files (after a
+client's baseline scan) as held while `portal_settings` key `hold` is on (default on; toggle "Hold new
+files until I send them" on the dashboard, `POST /api/admin/hold` {on}). Held files are invisible to
+clients everywhere: `listDir()` drops them from items, folder counts, previews and NEW counts and hides a
+folder whose only files are held; `itemsChunk()` (favorites, campaigns, dashboard lists) and `todo` leave
+them out; `itemDetail()` and `/media/*` answer 404 to clients (`heldPaths()`). Admin sees them with a
+NOT SENT YET pill (`heldPill()`), a held count on folder cards, a "N ads not sent to the client yet / Send
+all" banner in every `mediaBrowser()` list, "📤 Send to client" in Select mode, "✓ Looks good, send to
+client" on the ad page (every size, version, caption version and carousel card), and the dashboard's
+**Check before sending** (`heldAdminList()`, `GET /api/admin/held`) per client with Send all.
+`POST /api/c/:slug/release` {paths, hold?} (admin only) sends (held 0, released_at now) or takes back
+(held 1). `runClientAlerts` only emails files with held 0 and waits 10 minutes from `released_at`, so
+the new-work email goes out only after Send. A held new version does not count as "Sent back to the
+client" on the dashboard until it is sent.
 
 ## New work: badges and client alerts
 

@@ -866,15 +866,41 @@ async function baselineDone(env: Env, slug: string) {
   return !!(await env.DB.prepare("SELECT 1 FROM notify_state WHERE key = ?").bind(`files_baseline:${slug}`).first());
 }
 
-/** Remember files the portal has seen. Files found before a client's first scan count as old. */
+/** Is "hold new work until Genvyd sends it" switched on? (On unless Anthony turned it off.) */
+async function holdOn(env: Env) {
+  const r = await env.DB.prepare("SELECT value FROM portal_settings WHERE key = 'hold'").first<{ value: string }>();
+  try { return r ? JSON.parse(r.value).on !== false : true; } catch { return true; }
+}
+
+/** Paths among these (or every path under `like`) that are held back from the client. */
+async function heldPaths(env: Env, slug: string, opts: { paths?: string[]; like?: string }) {
+  if (opts.like != null) {
+    return new Set((await env.DB.prepare("SELECT path FROM files WHERE client_slug = ? AND held = 1 AND path LIKE ? ESCAPE '\\'").bind(slug, opts.like).all<{ path: string }>()).results.map((r) => r.path));
+  }
+  const out = new Set<string>();
+  const ps = opts.paths ?? [];
+  for (let i = 0; i < ps.length; i += 90) {
+    const part = ps.slice(i, i + 90);
+    (await env.DB.prepare(`SELECT path FROM files WHERE client_slug = ? AND held = 1 AND path IN (${part.map(() => "?").join(",")})`).bind(slug, ...part).all<{ path: string }>()).results.forEach((r) => out.add(r.path));
+  }
+  return out;
+}
+
+/**
+ * Remember files the portal has seen. Files found before a client's first scan count as old.
+ * New files after that are held (hidden from the client, no email) until Genvyd sends them,
+ * unless Anthony switched holding off.
+ */
 async function registerFiles(env: Env, slug: string, paths: string[]) {
   if (!paths.length) return;
-  const notified = (await baselineDone(env, slug)) ? 0 : 1;
+  const baseline = await baselineDone(env, slug);
+  const notified = baseline ? 0 : 1;
+  const held = baseline && (await holdOn(env)) ? 1 : 0;
   const t = now();
   for (let i = 0; i < paths.length; i += 50) {
     await env.DB.batch(
       paths.slice(i, i + 50).map((p) =>
-        env.DB.prepare("INSERT OR IGNORE INTO files (client_slug, path, first_seen, notified) VALUES (?, ?, ?, ?)").bind(slug, p, t, notified),
+        env.DB.prepare("INSERT OR IGNORE INTO files (client_slug, path, first_seen, notified, held) VALUES (?, ?, ?, ?, ?)").bind(slug, p, t, notified, held),
       ).concat(paths.slice(i, i + 50).map((p) =>
         env.DB.prepare("INSERT OR IGNORE INTO file_ids (client_slug, path, created_at) VALUES (?, ?, ?)").bind(slug, p, t),
       )),
@@ -945,6 +971,9 @@ async function listDir(env: Env, user: User, c: Client, dir: string) {
     env.DB.prepare("SELECT path FROM files WHERE client_slug = ? AND path LIKE ? ESCAPE '\\'").bind(c.slug, like),
   ]);
   const unseen = new Set((unseenRows.results as { path: string }[]).map((r) => r.path));
+  // Work Genvyd has not sent yet: the client does not see it at all; Genvyd sees it marked.
+  const heldSet = await heldPaths(env, c.slug, { like });
+  if (!user.admin) heldSet.forEach((p) => unseen.delete(p));
   // Forget direct children that are no longer on the Synology (deleted or renamed in Finder).
   const here = new Set(paths);
   const gone = (knownRows.results as { path: string }[])
@@ -956,7 +985,8 @@ async function listDir(env: Env, user: User, c: Client, dir: string) {
   }
   // Folder cards show how much is inside and a few previews, so clients see there is
   // something to open. Taken from the files the portal already knows (no extra Synology calls).
-  const known = (knownRows.results as { path: string }[]).map((r) => r.path).filter((p) => !gone.includes(p));
+  const knownAll = (knownRows.results as { path: string }[]).map((r) => r.path).filter((p) => !gone.includes(p));
+  const known = user.admin ? knownAll : knownAll.filter((p) => !heldSet.has(p));
   const isImg = (p: string) => /\.(jpe?g|png|webp|gif|avif)$/i.test(p);
   const isVid = (p: string) => /\.(mp4|mov|m4v|webm)$/i.test(p);
   for (const f of folders as { path: string; newCount?: number; fileCount?: number; previews?: { path: string; kind: string }[] }[]) {
@@ -964,6 +994,7 @@ async function listDir(env: Env, user: User, c: Client, dir: string) {
     f.newCount = [...unseen].filter((p) => p.startsWith(pre) && !hidden.has(p)).length;
     const inside = known.filter((p) => p.startsWith(pre) && !hidden.has(p) && !/(^|\/)[.@#]/.test(p.slice(pre.length))).sort();
     f.fileCount = inside.length;
+    (f as Record<string, unknown>).heldCount = [...heldSet].filter((p) => p.startsWith(pre) && !hidden.has(p)).length;
     f.previews = [...inside.filter(isImg), ...inside.filter(isVid)]
       .slice(0, 3)
       .map((p) => ({ path: p, kind: isImg(p) ? "image" : "video" }));
@@ -974,8 +1005,9 @@ async function listDir(env: Env, user: User, c: Client, dir: string) {
   const comments = new Map((commentRows.results as { path: string; n: number; open: number }[]).map((r) => [r.path, r]));
 
   const items = files
-    .map((f, i) => {
-      const p = paths[i];
+    .map((f, i) => ({ f, p: paths[i] }))
+    .filter(({ p }) => user.admin || !heldSet.has(p))
+    .map(({ f, p }) => {
       return {
         name: f.name,
         path: p,
@@ -990,12 +1022,16 @@ async function listDir(env: Env, user: User, c: Client, dir: string) {
         tags: tags.get(p) ?? [],
         seen: !unseen.has(p),
         hidden: hidden.has(p),
+        held: heldSet.has(p),
       };
     })
     .sort((a, b) => (b.mtime ? Date.parse(b.mtime) : 0) - (a.mtime ? Date.parse(a.mtime) : 0));
 
   const summaries = summaryNames.map((n) => ({ path: prefix + n, name: n }));
-  return { client: { slug: c.slug, name: c.name }, dir: segs.join("/"), folders, items, copy, looseCopy, summaries };
+  // A folder holding only work that has not been sent yet stays out of the client's view.
+  const shownFolders = user.admin ? folders : (folders as { path: string; fileCount?: number; heldCount?: number }[]).filter((f) => f.fileCount || !f.heldCount);
+  if (!user.admin) (shownFolders as Record<string, unknown>[]).forEach((f) => delete f.heldCount);
+  return { client: { slug: c.slug, name: c.name }, dir: segs.join("/"), folders: shownFolders, items, copy, looseCopy, summaries };
 }
 
 /** Ad cards for a list of paths that may span several folders (favorites, campaigns). */
@@ -1025,6 +1061,8 @@ async function itemsChunk(env: Env, user: User, c: Client, paths: string[]) {
   ]);
   const viewed = new Set((viewRows.results as { path: string }[]).map((r) => r.path));
   const hidden = new Set((hiddenRows.results as { path: string }[]).map((r) => r.path));
+  const heldSet = await heldPaths(env, c.slug, { paths });
+  if (!user.admin) paths = paths.filter((p) => !heldSet.has(p));
   const tags = groupTags(tagRows.results as { path: string; tag: string }[]);
   const status = new Map((statusRows.results as { path: string; status: string }[]).map((r) => [r.path, r.status]));
   const likes = new Map((likeRows.results as { path: string; n: number; mine: number }[]).map((r) => [r.path, r]));
@@ -1046,6 +1084,7 @@ async function itemsChunk(env: Env, user: User, c: Client, paths: string[]) {
       tags: tags.get(p) ?? [],
       seen: viewed.has(p),
       hidden: hidden.has(p),
+      held: heldSet.has(p),
     };
   });
 }
@@ -1074,10 +1113,13 @@ async function itemDetail(env: Env, user: User, c: Client, path: string) {
     ).bind(c.slug, p),
     env.DB.prepare("SELECT tag FROM item_tags WHERE client_slug = ? AND path = ? ORDER BY tag").bind(c.slug, p),
   ]);
+  const isHeld = (await heldPaths(env, c.slug, { paths: [p] })).has(p);
+  if (isHeld && !user.admin) throw new HttpError(404, "That file is not there.");
   const st = (s.results[0] as { status: string; updated_by: string; updated_at: number } | undefined) ?? null;
   const likers = (l.results as { email: string }[]).map((r) => r.email);
   return {
     path: p,
+    held: isHeld,
     status: st?.status ?? "pending",
     statusBy: st?.updated_by ?? null,
     statusAt: st?.updated_at ?? null,
@@ -1152,7 +1194,10 @@ async function route(req: Request, env: Env): Promise<Response> {
     }
     const slug = rest.shift() || "";
     const c = await requireClient(env, user, slug);
-    return proxyMedia(req, env, c, cleanPath(rest.join("/")));
+    const segs = cleanPath(rest.join("/"));
+    // Work Genvyd has not sent yet cannot be opened by the client, even with a direct link.
+    if (!user.admin && (await heldPaths(env, c.slug, { paths: [segs.join("/")] })).size) return new Response("Not found", { status: 404 });
+    return proxyMedia(req, env, c, segs);
   }
 
   // ---- me -----------------------------------------------------------------
@@ -1393,6 +1438,49 @@ async function route(req: Request, env: Env): Promise<Response> {
       }
     }
     throw new HttpError(405, "Method not allowed.");
+  }
+
+  // ---- Hold new work until Genvyd sends it -------------------------------------
+  if (path === "/api/admin/held" && method === "GET") {
+    if (!user.admin) throw new HttpError(403, "Admins only.");
+    const rows = (await env.DB.prepare("SELECT client_slug, path FROM files WHERE held = 1 ORDER BY first_seen DESC LIMIT 600").all<{ client_slug: string; path: string }>()).results;
+    const all = (await env.DB.prepare("SELECT slug, name, folder FROM clients ORDER BY name").all<Client>()).results;
+    const out = [];
+    for (const c of all) {
+      const ps = rows.filter((r) => r.client_slug === c.slug).map((r) => r.path).filter((p) => !/(^|\/)[.@#_]/.test(p));
+      if (!ps.length) continue;
+      const items = (await itemsFor(env, user, c, ps)).filter((it) => !it.hidden).map((it) => ({ ...it, clientSlug: c.slug }));
+      if (items.length) out.push({ slug: c.slug, name: c.name, items });
+    }
+    return json({ on: await holdOn(env), clients: out });
+  }
+  if (path === "/api/admin/hold" && method === "POST") {
+    if (!user.admin) throw new HttpError(403, "Admins only.");
+    const b = await readBody(req);
+    const on = b.on !== false;
+    await env.DB.prepare("INSERT INTO portal_settings (key, value, updated_by, updated_at) VALUES ('hold', ?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = excluded.updated_at")
+      .bind(JSON.stringify({ on }), user.email, now()).run();
+    return json({ on });
+  }
+  {
+    const rm = path.match(/^\/api\/c\/([^/]+)\/release$/);
+    if (rm && method === "POST") {
+      if (!user.admin) throw new HttpError(403, "Only Genvyd can send work to the client.");
+      const c = await requireClient(env, user, decodeURIComponent(rm[1]));
+      const b = await readBody(req);
+      const list = [...new Set((Array.isArray(b.paths) ? b.paths : [b.path]).filter(Boolean).slice(0, 300).map((x: unknown) => cleanPath(String(x)).join("/")))];
+      if (!list.length) throw new HttpError(400, "Which files?");
+      const hold = b.hold === true;
+      const t = now();
+      const stmts = list.map((p) => hold
+        // Taking back work that was sent by mistake: hidden again; no email goes out for it.
+        ? env.DB.prepare("UPDATE files SET held = 1, released_at = NULL, released_by = NULL WHERE client_slug = ? AND path = ?").bind(c.slug, p)
+        // Sent: the client sees it now, and the new-work email goes out after the usual 10 minute wait.
+        : env.DB.prepare("UPDATE files SET held = 0, released_at = ?, released_by = ? WHERE client_slug = ? AND path = ? AND held = 1").bind(t, user.email, c.slug, p));
+      let changed = 0;
+      for (let i = 0; i < stmts.length; i += 90) (await env.DB.batch(stmts.slice(i, i + 90))).forEach((r) => (changed += r.meta.changes || 0));
+      return json({ ok: true, changed, held: hold });
+    }
   }
 
   // ---- Invoices ----------------------------------------------------------------
@@ -1659,7 +1747,7 @@ async function route(req: Request, env: Env): Promise<Response> {
       const admins = (env.ADMIN_EMAILS || "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
       const since = now() - 21 * 86400 * 1000;
       const [filesR, statusR, hiddenR, viewsR, likesR, cmtR, copyR, repliesR, coveredR] = await env.DB.batch([
-        env.DB.prepare("SELECT path, first_seen FROM files WHERE client_slug = ? ORDER BY first_seen DESC LIMIT 600").bind(c.slug),
+        env.DB.prepare("SELECT path, COALESCE(released_at, first_seen) AS first_seen FROM files WHERE client_slug = ? AND held = 0 ORDER BY first_seen DESC LIMIT 600").bind(c.slug),
         env.DB.prepare("SELECT path, status, updated_by, updated_at FROM item_status WHERE client_slug = ?").bind(c.slug),
         env.DB.prepare("SELECT path FROM hidden WHERE client_slug = ?").bind(c.slug),
         env.DB.prepare("SELECT path FROM views WHERE client_slug = ? AND email = ?").bind(c.slug, user.email),
@@ -2057,7 +2145,8 @@ async function route(req: Request, env: Env): Promise<Response> {
             "JOIN item_status s ON s.client_slug = m.client_slug AND s.path = m.path WHERE s.status = 'changes' ORDER BY m.created_at",
         ),
         // Files in the clients that have change requests, so the page can tell when a newer version is already up.
-        env.DB.prepare("SELECT client_slug, path FROM files WHERE client_slug IN (SELECT DISTINCT client_slug FROM item_status WHERE status = 'changes')"),
+        // Held versions do not count: a fix is only "sent back" once Genvyd has sent it.
+        env.DB.prepare("SELECT client_slug, path FROM files WHERE held = 0 AND client_slug IN (SELECT DISTINCT client_slug FROM item_status WHERE status = 'changes')"),
         env.DB.prepare("SELECT id, client_slug, kind, card, text, ad_path, status_by, status_at, version FROM copy_items WHERE status = 'changes' AND hidden = 0 ORDER BY status_at DESC LIMIT 100"),
         env.DB.prepare(
           "SELECT m.id, m.client_slug, m.path, m.email, m.body, m.resolved, m.parent_id, m.created_at FROM comments m " +
@@ -2525,7 +2614,8 @@ async function runClientAlerts(env: Env) {
   const settled = now() - SETTLE_MS;
   const pending = (
     await env.DB.prepare(
-      "SELECT f.client_slug, f.path, f.first_seen FROM files f WHERE f.notified = 0 ORDER BY f.client_slug, f.path",
+      // Held work waits for Genvyd; sent work is timed from when it was sent.
+      "SELECT f.client_slug, f.path, COALESCE(f.released_at, f.first_seen) AS first_seen FROM files f WHERE f.notified = 0 AND f.held = 0 ORDER BY f.client_slug, f.path",
     ).all<{ client_slug: string; path: string; first_seen: number }>()
   ).results;
   const bySlug = new Map<string, typeof pending>();

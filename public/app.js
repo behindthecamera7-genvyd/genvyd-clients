@@ -460,6 +460,7 @@
       h("h2", { id: "dash-changes", class: "dash-h" }, changesCount ? `Changes to make (${changesCount})` : "Changes to make"),
       changesCount ? h("p", { class: "muted", style: "margin:-6px 0 14px" }, "What each client asked for, newest first. Upload the fix as a new version and it moves to Sent back.") : null,
       changesBox,
+      heldAdminList(),
       resultsAdminList(),
       invoicesAdminList(),
       h("div", { class: "dash-h mono muted", style: "font-size:12px;margin:32px 0 12px" }, "YOUR CLIENTS"),
@@ -488,6 +489,43 @@
         ),
       ),
     );
+  }
+
+  // Dashboard: new work waiting for Anthony's OK, per client, with Send all.
+  function heldAdminList() {
+    const box = h("div", { id: "dash-held" });
+    const load = () => api("GET", "/api/admin/held").then((d) => {
+      const toggle = h("label", { class: "held-toggle mono muted" },
+        h("input", { type: "checkbox", checked: d.on, onchange: async (e) => {
+          try { await api("POST", "/api/admin/hold", { on: e.target.checked }); toast(e.target.checked ? "New files now wait for your OK." : "New files now go to clients right away."); }
+          catch (err) { toast(err.message); e.target.checked = !e.target.checked; }
+        } }), " Hold new files until I send them");
+      const total = d.clients.reduce((n, c) => n + groupAds(c.items).length, 0);
+      fill(box,
+        h("div", { class: "res-section-head", style: "margin-top:32px" },
+          h("h2", { class: "dash-h", style: "margin:0" }, total ? `Check before sending (${total})` : "Check before sending"),
+          toggle),
+        !total ? h("p", { class: "muted", style: "margin:6px 0 0" }, d.on ? "Nothing waiting. New files you add to the Synology land here first, hidden from the client until you send them." : "Holding is off: new files go straight to clients.") : null,
+        d.clients.map((c) => {
+          const ads = groupAds(c.items);
+          if (!ads.length) return null;
+          const send = async (e) => {
+            e.currentTarget.disabled = true;
+            try { await releaseFiles(c.slug, heldFilesOf(ads.map((a) => ({ ...a, clientSlug: c.slug })))); toast(`Sent ${ads.length} ad${ads.length === 1 ? "" : "s"} to ${c.name}. They get an email in about 10 minutes.`); load(); }
+            catch (err) { toast(err.message); e.currentTarget.disabled = false; }
+          };
+          const folders = [...new Set(ads.map((a) => a.folder))];
+          return h("div", { class: "card held-client" },
+            h("div", { class: "held-client-head" },
+              h("div", {}, h("strong", {}, c.name), h("span", { class: "muted" }, ` · ${ads.length} ad${ads.length === 1 ? "" : "s"} waiting for your OK`),
+                h("div", { class: "mono muted", style: "font-size:12px;margin-top:4px" }, "In ", folders.map((f, i) => [i ? ", " : "", h("a", { href: `#/c/${enc(c.slug)}${f ? "/f/" + enc(f) : ""}` }, f || "the main folder")]))),
+              h("button", { class: "btn small primary", type: "button", onclick: send }, `📤 Send all ${ads.length} to ${c.name}`)),
+            h("div", { class: "grid held-grid" }, ads.slice(0, 8).map((a) => tile(c.slug, { ...a, folder: a.folder }, true))),
+            ads.length > 8 ? h("p", { class: "muted", style: "margin:10px 0 0" }, `And ${ads.length - 8} more in the folders above.`) : null);
+        }));
+    }).catch(() => box.remove());
+    load();
+    return box;
   }
 
   async function viewFolder(slug, dir) {
@@ -1669,7 +1707,8 @@
     return h("a", { class: "card project-card", href: `#/c/${enc(slug)}/f/${enc(f.path)}` },
       h("div", { class: "pc-mosaic pc-n" + Math.max(1, previews.length) },
         previews.length ? previews : h("div", { class: "pc-cell pc-empty", html: ICON_FOLDER }),
-        f.newCount ? h("span", { class: "pill new pc-new" }, `${f.newCount} NEW`) : null,
+        f.heldCount && state.me.admin ? h("span", { class: "pill held pc-new" }, `${f.heldCount} NOT SENT`)
+          : f.newCount ? h("span", { class: "pill new pc-new" }, `${f.newCount} NEW`) : null,
       ),
       h("div", { class: "pc-meta" },
         h("div", { style: "min-width:0" },
@@ -1801,6 +1840,7 @@
         openComments: all.reduce((n, x) => n + (x.openComments || 0), 0),
         seen: all.every((x) => x.seen !== false),
         hidden: g.every((e) => e.it.hidden),
+        held: g.some((e) => e.it.held),
         tags: [...new Set(all.flatMap((x) => x.tags || []))],
         campaigns: [...new Set(all.flatMap((x) => x.campaigns || []))],
         mtime: latest ? new Date(latest).toISOString() : all[0].mtime,
@@ -1851,6 +1891,7 @@
         openComments: all.reduce((n, a) => n + (a.openComments || 0), 0),
         seen: all.every((a) => a.seen !== false),
         hidden: all.every((a) => a.hidden),
+        held: all.some((a) => a.held),
         tags: [...new Set(all.flatMap((a) => a.tags || []))],
         campaigns: [...new Set(all.flatMap((a) => a.campaigns || []))],
         mtime: all.map((a) => a.mtime).sort().pop(),
@@ -1905,6 +1946,22 @@
 
   // Select mode, shared by every ad list and the "Waiting on you" box: tick several ads, then act
   // on all of them at once (every size, version and carousel card of each).
+  // ---- Hold new work: nothing new reaches a client until Genvyd presses Send to client ----
+  // New files on the Synology are "held": only Genvyd sees them (marked NOT SENT YET), and the
+  // client gets no email. Send to client makes them visible; the email follows 10 minutes later.
+  const heldFilesOf = (list) => list.flatMap((a) => (a._paths || [a.path]).map((p) => ({ p, s: a.clientSlug }))).filter(Boolean);
+  async function releaseFiles(slug, entries, hold = false) {
+    const by = new Map();
+    for (const e of entries) { const s = e.s || slug; by.set(s, [...(by.get(s) || []), e.p]); }
+    let n = 0;
+    for (const [s, paths] of by) {
+      for (let i = 0; i < paths.length; i += 300) n += (await api("POST", `/api/c/${enc(s)}/release`, { paths: paths.slice(i, i + 300), hold })).changed;
+    }
+    state.listCache.clear();
+    return n;
+  }
+  const heldPill = () => h("span", { class: "pill held", title: "Only you can see this. The client sees it after you press Send to client." }, "NOT SENT YET");
+
   function selectKit({ slug, items, zipName, rerender, trashView = () => false, getDel = () => null }) {
     const k = { on: false, current: [], picked: new Set() };
     const picked = k.picked;
@@ -1978,6 +2035,11 @@
       touch(paths, (it) => (it.hidden = hide));
     }, (n) => hide ? `${n} ad${n === 1 ? "" : "s"} moved to the trash. Tap Trash to get them back.` : `${n} ad${n === 1 ? "" : "s"} restored.`)
       .then(() => { picked.clear(); render(); });
+    const sendToClient = () => bulk("Sending", async (a, cs) => {
+      const paths = filesOf(a);
+      await releaseFiles(cs, paths.map((p) => ({ p, s: cs })));
+      touch(paths, (it) => (it.held = false));
+    }, (n) => `${n} ad${n === 1 ? "" : "s"} sent to the client. They get an email in about 10 minutes.`).then(() => render());
     const download = () => {
       const list = chosen();
       const files = list.flatMap((a) => (a._sizes ? a._sizes.map((v) => v.item) : a._carousel ? a._carousel.map((c) => c.item) : [a]));
@@ -2045,7 +2107,8 @@
             ? [b("↺ Restore", () => trash(false)),
                state.me.admin ? b("Delete for good", () => getDel()(chosen()).then(() => { picked.clear(); render(); }), "danger") : null,
                b("↓ Download", download)]
-            : [b("✓ Approve", () => setStatus("approved", "approved"), "sel-ok"),
+            : [state.me.admin && k.current.some((a) => a.held) ? b("📤 Send to client", sendToClient, "primary") : null,
+               b("✓ Approve", () => setStatus("approved", "approved"), "sel-ok"),
                b("Request changes", () => setStatus("changes", "marked changes requested")),
                b("✕ No", () => setStatus("rejected", "marked No"), "sel-no"),
                b("Awaiting review", () => setStatus("pending", "set back to awaiting review")),
@@ -2161,6 +2224,23 @@
         ? h("button", { class: "btn small" + (st.hidden ? " on-warn" : ""), type: "button", title: "Ads you or the client moved to the trash", onclick: () => { st.hidden = !st.hidden; render(); } },
             st.hidden ? "← Back to all ads" : `🗑 Trash (${hiddenAds.length})`)
         : null;
+      // Admin: work here the client cannot see yet, and one button to send it all.
+      const heldAds = state.me.admin && !st.hidden ? ads.filter((a) => a.held) : [];
+      const heldNote = heldAds.length
+        ? h("div", { class: "card held-note" },
+            h("div", {},
+              h("strong", {}, `${heldAds.length} ad${heldAds.length === 1 ? "" : "s"} not sent to the client yet. `),
+              "Only you can see ", heldAds.length === 1 ? "it" : "them", " (marked NOT SENT YET). Watch first, then send. The client gets one email about 10 minutes later."),
+            h("button", { class: "btn small primary", type: "button", onclick: async (e) => {
+              e.currentTarget.disabled = true;
+              try {
+                await releaseFiles(slug, heldFilesOf(heldAds));
+                items.forEach((it) => (it.held = false));
+                toast(`Sent ${heldAds.length} ad${heldAds.length === 1 ? "" : "s"}. The client gets an email in about 10 minutes.`);
+                render();
+              } catch (err) { toast(err.message); e.currentTarget.disabled = false; }
+            } }, `📤 Send all ${heldAds.length} to client`))
+        : null;
       const hiddenNote = st.hidden
         ? h("div", { class: "card hidden-note" },
             h("div", {},
@@ -2213,7 +2293,7 @@
       }
 
       fill(root, 
-        ...[h("div", { class: "toolbar" }, typeTabs, h("div", { class: "toolbar-right" }, seenSel, statusSel, sortSel, fitSeg, markAll, hiddenBtn, selectBtn, dlAll)), hiddenNote, tagRow, body, sel.on ? sel.bar : null].filter(Boolean),
+        ...[h("div", { class: "toolbar" }, typeTabs, h("div", { class: "toolbar-right" }, seenSel, statusSel, sortSel, fitSeg, markAll, hiddenBtn, selectBtn, dlAll)), heldNote, hiddenNote, tagRow, body, sel.on ? sel.bar : null].filter(Boolean),
       );
       root.classList.toggle("selecting", sel.on);
       if (sel.on) sel.paintBar();
@@ -2252,8 +2332,8 @@
     let media;
     let thumb;
     const pills = [
-      h("span", { class: `pill ${it.status}` }, STATUS_LABEL[it.status]),
-      it.seen === false ? h("span", { class: "pill new" }, "NEW") : null,
+      it.held && state.me.admin ? heldPill() : h("span", { class: `pill ${it.status}` }, STATUS_LABEL[it.status]),
+      it.seen === false && !it.held ? h("span", { class: "pill new" }, "NEW") : null,
     ];
     const expand = h("a", { class: "expand", href, title: "Open full size, with comments", "aria-label": "Open full size" },
       h("span", { html: ICON_EXPAND }), "Open");
@@ -3067,6 +3147,22 @@
             h("button", { class: "btn small", type: "button", onclick: () => setHidden(false) }, "Restore"),
             state.me.admin ? h("button", { class: "btn small danger", type: "button", onclick: deleteAd }, "Delete for good") : null))
       : null;
+    // Admin: this ad is not with the client yet. Watch it, then send it (every size and version).
+    const famPaths = [...new Set([path, ...(carAd ? carAd._paths : []), ...fam.sizes.map((v) => v.path), ...fam.versions.map((v) => v.path), ...fam.captions.map((v) => v.path), ...also])];
+    const famHeld = state.me.admin && items.some((x) => x.held && famPaths.includes(x.path));
+    const heldNotice = famHeld
+      ? h("div", { class: "card held-note" },
+          h("div", {}, h("strong", {}, "Not sent to the client yet. "), "Only you can see this. Watch it, and when it's good to go, send it. The client gets an email about 10 minutes later."),
+          h("button", { class: "btn small primary", type: "button", onclick: async (e) => {
+            e.currentTarget.disabled = true;
+            try {
+              const heldHere = items.filter((x) => x.held && famPaths.includes(x.path));
+              await releaseFiles(slug, heldHere.map((x) => ({ p: x.path, s: slug })));
+              toast(heldHere.length > 1 ? `Sent all ${heldHere.length} files of this ad.` : "Sent to the client.");
+              viewItem(slug, path);
+            } catch (err) { toast(err.message); e.currentTarget.disabled = false; }
+          } }, "✓ Looks good, send to client"))
+      : null;
     const oldNotice = fam.versions.length > 1 && fam.ver < fam.latestVer
       ? h("div", { class: "card old-notice" },
           h("div", {}, h("strong", {}, `You are looking at an older version (v${fam.ver}).`), " Comments on it are kept here for reference."),
@@ -3448,6 +3544,7 @@
         h("a", { class: "btn back-btn", href: back.hash }, h("span", { "aria-hidden": "true" }, "←"), `Back to ${back.label}`),
         crumbs(list.client, dir, it.name),
       ),
+      heldNotice,
       hiddenNotice,
       oldNotice,
       h("div", { class: "viewer" }, h("div", {}, stage, cardStrip, verSeg, navBar, copyBox), side),
