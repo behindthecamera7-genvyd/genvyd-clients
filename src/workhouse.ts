@@ -97,7 +97,8 @@ async function put(env: WorkEnv, rel: string, body: ReadableStream | ArrayBuffer
   const r = await fetch(nasUrl(env, rel), { method: "PUT", headers: nasHeaders(env, { "content-type": type }), body });
   if (r.status !== 201 && r.status !== 204) throw new Fail(502, `The Synology answered ${r.status} when saving the file. Is it online?`);
 }
-const head = (env: WorkEnv, rel: string) => fetch(nasUrl(env, rel), { method: "HEAD", headers: nasHeaders(env, { "accept-encoding": "identity" }) });
+/** no-store: Cloudflare remembers a "not found" for minutes, which would hide a file saved right after this check. */
+const head = (env: WorkEnv, rel: string) => fetch(nasUrl(env, rel), { method: "HEAD", cache: "no-store", headers: nasHeaders(env, { "accept-encoding": "identity" }) });
 async function freePath(env: WorkEnv, dir: string, name: string): Promise<string> {
   const ext = extOf(name) ? "." + name.split(".").pop() : "";
   const stem = ext ? name.slice(0, -ext.length) : name;
@@ -495,7 +496,10 @@ async function media(req: Request, env: WorkEnv, url: URL, id: string): Promise<
   if (small || !f.parts) {
     const pass: Record<string, string> = {};
     for (const k of ["range", "if-none-match", "if-modified-since", "if-range"]) { const v = req.headers.get(k); if (v) pass[k] = v; }
-    const r = await fetch(nasUrl(env, small ? f.thumb! : f.path), { method: req.method, headers: nasHeaders(env, pass) });
+    const at = nasUrl(env, small ? f.thumb! : f.path);
+    const init = { method: req.method, headers: nasHeaders(env, pass) };
+    let r = await fetch(at, init);
+    if (r.status === 404) r = await fetch(at, { ...init, cache: "no-store" }); // maybe a remembered "not found"
     if (r.status === 404) throw new Fail(404, "That file is missing on the Synology.");
     for (const k of ["content-length", "content-range", "accept-ranges", "etag", "last-modified"]) { const v = r.headers.get(k); if (v) h.set(k, v); }
     if (r.status >= 400 && r.status !== 416) throw new Fail(502, `The Synology answered ${r.status}. Is it online?`);

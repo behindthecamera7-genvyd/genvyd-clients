@@ -466,7 +466,7 @@
       for (const d of pack.files || []) { const f = doc(d.id); if (f && !f.data.thumb) await sendThumb(f.id, await makeThumb(src(f), f.data.mime)); }
       for (const [id, cover] of Object.entries(pack.covers || {})) if (doc(id) && doc(cover) && !doc(id).data.cover) await api("doc/" + id, { set: { cover } }).catch(() => {});
       await sync(true); input.disabled = false;
-      out.replaceChildren(h("h3", {}, bad.length ? "Mostly loaded" : "All loaded"), bad.map((b) => h("p", {}, b)), bad.length ? h("p", { class: "muted" }, "Load the same file again to retry just the missing ones.") : null);
+      out.replaceChildren(h("h3", {}, bad.length ? "Mostly loaded" : "All loaded"), bad.map((b) => h("p", {}, b)), bad.length ? h("p", { class: "muted" }, "Load the same file again to retry just the missing ones.") : "");
     });
     modal("Load a starter pack", [h("p", {}, "Pick the starter pack file. Keep this open until it finishes."), input, out]);
   }
