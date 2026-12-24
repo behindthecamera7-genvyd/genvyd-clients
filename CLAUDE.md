@@ -425,6 +425,28 @@ statements). The folder is hidden from the client folder picker. Cloudflare D1 T
 (7 days on the free plan, wrangler only) is the second net. Files on the Synology are
 protected by Snapshot Replication and Hyper Backup per `synology/BACKUP_SETUP.md`.
 
+## The Workhouse (/workhouse)
+
+A private story room for Anthony and the people he makes shows with: shows, episodes (board, pitch, script,
+shots), ideas, files, characters, prompts, to-dos, chat, and a drawing pad. Same hostname, so the same
+Cloudflare Access login, but separate in every other way: `src/workhouse.ts`, `public/workhouse/`, tables
+`work_*` (migration 0019), its own member list (`work_members`; ADMIN_EMAILS join by themselves, only admin
+adds or removes people), and one Synology folder, `_Workhouse/` (left out of the client folder picker). Members get
+no client access and clients get no Workhouse access. worker.ts only hands `/api/work/*` to `workhouse()`
+after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (15 minute cron, opt in).
+
+- Everything is a row in `work_docs` with a `kind` and JSON `data`. `path`, `parts`, `size`, `mime`, `thumb` are
+  set by the server only (`LOCKED`). Saves are per field with the old value sent along (`base`); a clash on
+  the same field is a 409 and the page asks which to keep. Old wording of `KEEP` fields goes to `work_versions`.
+- Files up to 3 GB: `upload/start`, `part/:id?n=` (80 MB pieces, since Cloudflare refuses bodies over 100 MB),
+  `upload/finish`. A file in pieces is stored as `<name>.parts/part-NN` and `media()` joins them, with Range.
+  Bigger files: copy into `_Workhouse/Drop big files here` in Finder. Only types in `TYPES` open in the browser.
+- `put()` and `mkdirs()` are its only writes to the Synology, always under `_Workhouse/`, never overwriting.
+  Trash only hides; nothing is erased.
+- `work_rev` goes up on every change; open pages poll `state?rev=` every 12 seconds.
+- This repo is public: never commit scripts, characters, pictures or people's emails here. Content is loaded
+  with a starter pack file (`{ app: "workhouse-starter", docs, files, covers }`), safe to load twice.
+
 ## Rules
 
 - Fail closed. Never let `DEV_EMAIL` apply when `TEAM_DOMAIN` is set.

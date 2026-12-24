@@ -11,6 +11,7 @@
  */
 
 import { makePdf, PdfCanvas, hex, tint, type PdfBlock } from "./pdf";
+import { workhouse, workDigest, workBackup, WORK_DIR } from "./workhouse";
 
 export interface Env {
   DB: D1Database;
@@ -1178,6 +1179,9 @@ async function route(req: Request, env: Env): Promise<Response> {
   const user: User = { email, admin: isAdmin(env, email) };
   const method = req.method.toUpperCase();
 
+  // The Workhouse (/workhouse) has its own members, tables and Synology folder. See src/workhouse.ts.
+  if (path.startsWith("/api/work/")) return workhouse(req, env, user.email, user.admin);
+
   // Only these methods exist on the portal. Raw WebDAV or write verbs
   // (PUT, MKCOL, MOVE, COPY, PROPPATCH, LOCK, PATCH...) are refused for everyone;
   // admin writes go through POST /api/c/:slug/upload and /folder instead.
@@ -2249,7 +2253,7 @@ async function route(req: Request, env: Env): Promise<Response> {
         if (!res.ok) return json({ folders: [], error: `Synology answered ${res.status}.` });
         const entries = (await res.json()) as NasEntry[];
         return json({
-          folders: entries.filter((e) => e.type === "directory" && !/^[.@#]/.test(e.name) && ![BACKUP_DIR, DELETED_DIR, FEED_DIR].includes(e.name)).map((e) => e.name),
+          folders: entries.filter((e) => e.type === "directory" && !/^[.@#]/.test(e.name) && ![BACKUP_DIR, DELETED_DIR, FEED_DIR, WORK_DIR].includes(e.name)).map((e) => e.name),
         });
       } catch {
         return json({ folders: [], error: "Could not reach the Synology." });
@@ -3799,6 +3803,7 @@ export default {
     }
     if (ctrl.cron === BACKUP_CRON) {
       ctx.waitUntil(writeBackup(env, "nightly").then((i) => console.log("backup saved", i.name)).catch((err) => console.error("backup failed", err)));
+      ctx.waitUntil(workBackup(env).catch((err) => console.error("workhouse backup failed", err)));
       return;
     }
     ctx.waitUntil(
@@ -3806,6 +3811,7 @@ export default {
         await runDigest(env).catch((err) => console.error("digest failed", err));
         await runClientAlerts(env).catch((err) => console.error("client alerts failed", err));
         await checkApprovals(env).catch((err) => console.error("approval checks failed", err));
+        await workDigest(env).catch((err) => console.error("workhouse digest failed", err));
       })(),
     );
   },
