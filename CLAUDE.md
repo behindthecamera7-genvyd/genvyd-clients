@@ -503,7 +503,7 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
 - No doubles: `POST doc/:id/claim` {on} marks a shot "I'm making this" (`data.maker`, `makerAt`, server only) in one conditional UPDATE, 409 if
   someone else has it, and runs out after two days (`CLAIM_FOR`). The connector has `claim_shot`, `save_from_higgsfield` (copies a result link
   with its prompt onto the shot) and refuses a second episode with the same name unless `anyway`. `look_guide` reads `_Workhouse/Kit/look.md`, the
-  shared look, settings and prices. Skills to share are zips in the same folder (`KIT_SKILLS`). None of these files go in this repo.
+  shared look, settings and prices. Skills to share are zips in the same folder (`KIT_SKILLS`), and as `skill-<name>.md` for the connector's `team_skills`, which a member's own Claude reads and saves. None of these files go in this repo.
 - Comments can be edited by their author (`comment/:id/edit`, `edited_at`, migration 0020).
 - `work_rev` goes up on every change; open pages poll `state?rev=` every 12 seconds.
 - This repo is public: never commit scripts, characters, pictures or people's emails here. Content is loaded

@@ -45,7 +45,7 @@ const INBOX_DIR = "From Claude";
 const FEED_DIR = "For Claude";
 /** The wireframe player and its guide. Kept on the Synology, not in this public repo, because it draws the characters. */
 export const KIT_DIR = "Kit";
-const KIT_FILES: Record<string, string> = { "kit.js": "text/plain", "frame.html": "text/plain", "guide.md": "text/plain", "look.md": "text/plain" };
+const KIT_FILES: Record<string, string> = { "kit.js": "text/plain", "frame.html": "text/plain", "guide.md": "text/plain", "look.md": "text/plain", "skill-workhouse-videos.md": "text/plain", "skill-video-prompting.md": "text/plain", "skill-reference-sheets.md": "text/plain" };
 /** Claude skills the team shares, kept next to the player and only downloaded. */
 const KIT_SKILLS = ["workhouse-videos.zip", "video-prompting.zip", "reference-sheets.zip"];
 /** Cloudflare refuses request bodies over 100 MB, so the page sends bigger files in pieces. */
