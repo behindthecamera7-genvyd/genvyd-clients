@@ -202,3 +202,5 @@ dialog.play{width:100vw;height:100dvh;max-width:none!important;max-height:none!i
 .play .btn{background:#ffffff1c;color:#fff}.play .btn[aria-pressed=true]{background:var(--sun);color:var(--purple)}
 .ghost b,.ghost em,.ghost u{display:none}.btn.on{background:var(--ink);color:var(--bg)}.play .sm{white-space:nowrap}
 @media(max-width:560px){.boardroot .row>.row{flex:0 1 auto}}
+/* a full picture tray scrolls instead of squashing the switch above it */
+.rail{grid-auto-rows:max-content;align-content:start}
