@@ -268,3 +268,8 @@ dialog.menu{max-height:min(70vh,560px);overflow-y:auto}.edit textarea{min-height
 .verdict{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;background:var(--fill);border-radius:14px;padding:9px 12px}.verdict .btn{background:var(--fill2)}
 .verdict .btn[aria-pressed=true]{background:#157a4b;color:#fff}.verdict .btn+.btn[aria-pressed=true]{background:#b3261e}.verdict.done>p{color:light-dark(#157a4b,#5fe0a1);font-weight:700}.verdict.redo>p{color:light-dark(#b3261e,#ff9d94);font-weight:700}
 .player figcaption .row>.row{flex:0 1 auto;max-width:100%}
+
+/* Wireframes and connecting Claude */
+.wirebox{container-type:inline-size}.wire{display:block;width:100%;max-width:860px;height:calc(min(100cqw,860px)*.5625 + 100px);border:0;border-radius:18px;background:#160d27}.wiretext{font:15px/1.5 ui-monospace,Menlo,monospace!important;max-height:60vh;overflow:auto!important}
+.guide{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.55 ui-monospace,Menlo,monospace;margin:0}
+.steps2{margin:0;padding-left:22px;display:grid;gap:10px}.addr{margin-top:6px;background:var(--fill);border-radius:12px;padding:6px 6px 6px 12px;justify-content:space-between}.addr code{overflow-wrap:anywhere;font-size:15px}

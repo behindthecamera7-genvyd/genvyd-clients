@@ -7,10 +7,15 @@
  * Files: everything goes in WORK_DIR on the Synology. `put()` is the only write, and it can
  * only add new files and folders under WORK_DIR. Nothing is ever overwritten or erased
  * ("trash" only hides a file from the page), except the two files in FEED_DIR, which are
- * rewritten so Claude can read what people said.
+ * rewritten so Claude can read what people said, and the wireframe player in KIT_DIR.
  */
 
-type WorkEnv = {
+import { connectPage } from "./connect";
+
+export type WorkEnv = {
+  /** The address people connect their Claude to, and its full origin when testing on this computer. */
+  CONNECT_HOST?: string;
+  CONNECT_ORIGIN?: string;
   DB: D1Database;
   ADMIN_EMAILS: string;
   TEAM_DOMAIN: string;
@@ -23,12 +28,12 @@ type WorkEnv = {
   PORTAL_URL?: string;
   DEV_EMAIL?: string;
 };
-type Doc = {
+export type Doc = {
   id: string; kind: string; show_id: string | null; episode_id: string | null; data: string; deleted: number;
   created_by: string; created_at: number; updated_by: string; updated_at: number;
 };
-type Member = { email: string; name: string; alerts: number; last_seen: number | null; last_at: string | null };
-type Data = Record<string, unknown>;
+export type Member = { email: string; name: string; alerts: number; last_seen: number | null; last_at: string | null };
+export type Data = Record<string, unknown>;
 type Part = { p: string; s: number };
 
 export const WORK_DIR = "_Workhouse";
@@ -38,35 +43,38 @@ const DROP_DIR = "Drop big files here";
 const INBOX_DIR = "From Claude";
 /** What Claude reads: feedback.md and workhouse.json, rewritten when something changed. */
 const FEED_DIR = "For Claude";
+/** The wireframe player and its guide. Kept on the Synology, not in this public repo, because it draws the characters. */
+export const KIT_DIR = "Kit";
+const KIT_FILES: Record<string, string> = { "kit.js": "text/plain", "frame.html": "text/plain", "guide.md": "text/plain" };
 /** Cloudflare refuses request bodies over 100 MB, so the page sends bigger files in pieces. */
 const PART = 80 * 1024 * 1024;
 const MAX_PARTS = 40;
-const KINDS = ["show", "episode", "line", "shot", "idea", "character", "prompt", "file", "task"];
-const LABEL: Record<string, string> = { show: "show", episode: "episode", line: "script line", shot: "shot", idea: "idea", character: "character", prompt: "prompt", file: "file", task: "to-do" };
+export const KINDS = ["show", "episode", "line", "shot", "idea", "character", "prompt", "file", "task"];
+export const LABEL: Record<string, string> = { show: "show", episode: "episode", line: "script line", shot: "shot", idea: "idea", character: "character", prompt: "prompt", file: "file", task: "to-do" };
 /** Fields whose old wording is kept, so nobody's writing is ever lost. */
-const KEEP = ["script", "pitch", "prompt", "text", "about"];
+const KEEP = ["script", "pitch", "prompt", "text", "about", "wire"];
 /** Set by the server only. */
 const LOCKED = ["path", "parts", "size", "mime", "thumb", "yes", "no"];
 const IMPORT_HOSTS = ["d8j0ntlcm91z4.cloudfront.net", "d2ol7oe51mr4n9.cloudfront.net"];
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const ID = /^[a-z0-9][a-z0-9-]{5,47}$/;
+export const ID = /^[a-z0-9][a-z0-9-]{5,47}$/;
 
 /** Only these ever open in the browser. Everything else (SVG, HTML...) is download only. */
-const TYPES: Record<string, string> = {
+export const TYPES: Record<string, string> = {
   jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif",
   mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm",
   mp3: "audio/mpeg", wav: "audio/wav", m4a: "audio/mp4", aac: "audio/aac",
 };
 
-class Fail extends Error {
+export class Fail extends Error {
   constructor(public status: number, message: string, public extra: Data = {}) { super(message); }
 }
 const json = (d: unknown, status = 200) =>
   new Response(JSON.stringify(d), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
-const now = () => Date.now();
-const str = (v: unknown, max = 200) => String(v ?? "").trim().slice(0, max);
-const newId = () => crypto.randomUUID().replace(/-/g, "").slice(0, 20);
-const extOf = (n: string) => (n.includes(".") ? n.split(".").pop()!.toLowerCase() : "");
+export const now = () => Date.now();
+export const str = (v: unknown, max = 200) => String(v ?? "").trim().slice(0, max);
+export const newId = () => crypto.randomUUID().replace(/-/g, "").slice(0, 20);
+export const extOf = (n: string) => (n.includes(".") ? n.split(".").pop()!.toLowerCase() : "");
 
 function safeName(raw: unknown, fallback = "file"): string {
   const n = String(raw ?? "").replace(/[\/\\:*?"<>|\u0000-\u001f]+/g, "-").replace(/\s+/g, " ").trim().replace(/^[.@#_\s-]+/, "");
@@ -76,7 +84,7 @@ function safeName(raw: unknown, fallback = "file"): string {
   return n.slice(0, 110 - ext.length).trim() + ext;
 }
 
-const nasHeaders = (env: WorkEnv, extra: Record<string, string> = {}) => {
+export const nasHeaders = (env: WorkEnv, extra: Record<string, string> = {}) => {
   const h = { ...extra };
   if (env.MEDIA_CLIENT_ID && env.MEDIA_CLIENT_SECRET) {
     h["CF-Access-Client-Id"] = env.MEDIA_CLIENT_ID;
@@ -85,7 +93,7 @@ const nasHeaders = (env: WorkEnv, extra: Record<string, string> = {}) => {
   return h;
 };
 /** `rel` is always built or stored by the server, and always inside WORK_DIR. */
-function nasUrl(env: WorkEnv, rel: string, dir = false): string {
+export function nasUrl(env: WorkEnv, rel: string, dir = false): string {
   if (!env.MEDIA_ORIGIN) throw new Fail(503, "File storage is not connected.");
   const segs = rel.split("/").filter(Boolean);
   if (segs.some((s) => /^[.@#]/.test(s) || s.includes("\\") || s.includes("\0"))) throw new Fail(400, "Bad path.");
@@ -119,18 +127,18 @@ async function freePath(env: WorkEnv, dir: string, name: string): Promise<string
 async function body(req: Request): Promise<Data> {
   try { return (await req.json()) as Data; } catch { throw new Fail(400, "Expected JSON."); }
 }
-const bump = (env: WorkEnv) => env.DB.prepare("UPDATE work_rev SET n = n + 1 WHERE id = 1");
-const log = (env: WorkEnv, email: string, docId: string | null, text: string) =>
+export const bump = (env: WorkEnv) => env.DB.prepare("UPDATE work_rev SET n = n + 1 WHERE id = 1");
+export const log = (env: WorkEnv, email: string, docId: string | null, text: string) =>
   env.DB.prepare("INSERT INTO work_log (email, doc_id, text, created_at) VALUES (?, ?, ?, ?)").bind(email, docId, text.slice(0, 300), now());
-const view = (d: Doc) => ({ ...d, data: JSON.parse(d.data) as Data });
-async function getDoc(env: WorkEnv, id: string, any = false): Promise<Doc> {
+export const view = (d: Doc) => ({ ...d, data: JSON.parse(d.data) as Data });
+export async function getDoc(env: WorkEnv, id: string, any = false): Promise<Doc> {
   const d = await env.DB.prepare("SELECT * FROM work_docs WHERE id = ?").bind(id).first<Doc>();
   if (!d || (!any && d.deleted)) throw new Fail(404, "That was moved to the trash or does not exist.");
   return d;
 }
-const titleOf = (d: Data) => str(d.title || d.name || d.text || d.what || "untitled", 80);
+export const titleOf = (d: Data) => str(d.title || d.name || d.text || d.what || "untitled", 80);
 
-function cleanData(raw: unknown): Data {
+export function cleanData(raw: unknown): Data {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Fail(400, "Nothing to save.");
   const out: Data = {};
   for (const [k, v] of Object.entries(raw as Data)) {
@@ -142,7 +150,7 @@ function cleanData(raw: unknown): Data {
   return out;
 }
 /** Which of these point at a real, live document of the right kind. */
-async function link(env: WorkEnv, v: unknown, kind: string): Promise<string | null> {
+export async function link(env: WorkEnv, v: unknown, kind: string): Promise<string | null> {
   const id = str(v, 48);
   if (!id) return null;
   const d = await env.DB.prepare("SELECT id FROM work_docs WHERE id = ? AND kind = ? AND deleted = 0").bind(id, kind).first();
@@ -189,6 +197,14 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
     return json({ versions: r.results });
   }
   if (seg[0] === "drop" && GET) return dropList(env);
+  if (seg[0] === "connect") return connectPage(req, env, me, seg[1] || "");
+  if (seg[0] === "kit" && GET) {
+    const name = seg[1] || "";
+    if (!Object.hasOwn(KIT_FILES, name)) throw new Fail(404, "Not found.");
+    const t = await readText(env, `${KIT_DIR}/${name}`);
+    if (t === null) throw new Fail(404, "The wireframe player is not on the Synology yet.");
+    return new Response(t, { headers: { "content-type": KIT_FILES[name], "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+  }
   if (seg[0] === "export" && GET) {
     const all = await exportAll(env);
     // Notes are between two people, so a download only holds your own.
@@ -264,6 +280,15 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
   }
   if (seg[0] === "import") return importFile(env, email, b);
   if (seg[0] === "drop") return dropTake(env, email, b);
+  if (seg[0] === "kit") {
+    // The player runs in everyone's browser, so only Anthony can change it.
+    if (!admin) throw new Fail(403, "Only Anthony can change the player.");
+    const name = str(b.name, 40), text = String(b.text ?? "");
+    if (!Object.hasOwn(KIT_FILES, name) || !text || text.length > 400_000) throw new Fail(400, "That is not part of the player.");
+    await mkdirs(env, KIT_DIR);
+    await put(env, `${KIT_DIR}/${name}`, new TextEncoder().encode(text).buffer as ArrayBuffer, "text/plain");
+    return json({ ok: true });
+  }
   if (seg[0] === "bulk") return bulk(env, email, b);
 
   if (seg[0] === "doc" && !seg[1]) {
@@ -393,7 +418,7 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
     if (!EMAIL.test(who)) throw new Fail(400, "That email does not look right.");
     if (seg[1] === "remove") {
       if (who === email) throw new Fail(400, "You cannot remove yourself.");
-      await env.DB.batch([env.DB.prepare("DELETE FROM work_members WHERE email = ?").bind(who), bump(env)]);
+      await env.DB.batch([env.DB.prepare("DELETE FROM work_members WHERE email = ?").bind(who), env.DB.prepare("DELETE FROM work_grants WHERE email = ?").bind(who), env.DB.prepare("DELETE FROM work_codes WHERE email = ?").bind(who), bump(env)]);
     } else {
       const name = str(b.name, 40) || who.split("@")[0];
       await env.DB.batch([
@@ -406,7 +431,7 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
   throw new Fail(404, "Not found.");
 }
 
-function insert(env: WorkEnv, email: string, d: { id: string; kind: string; show_id: string | null; episode_id: string | null; data: Data; deleted: number }) {
+export function insert(env: WorkEnv, email: string, d: { id: string; kind: string; show_id: string | null; episode_id: string | null; data: Data; deleted: number }) {
   return env.DB.prepare(
     "INSERT OR IGNORE INTO work_docs (id, kind, show_id, episode_id, data, deleted, created_by, created_at, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   ).bind(d.id, d.kind, d.show_id, d.episode_id, JSON.stringify(d.data), d.deleted, email, now(), email, now());
@@ -478,7 +503,7 @@ async function workedOn(env: WorkEnv, email: string, ep: string): Promise<D1Prep
  * lands together or not at all, in a handful of statements however long the script is.
  */
 const SHOT_KEYS = ["ord", "aside", "scene", "say"];
-async function bulk(env: WorkEnv, email: string, b: Data): Promise<Response> {
+export async function bulk(env: WorkEnv, email: string, b: Data): Promise<Response> {
   const ep = await getDoc(env, str(b.episode_id, 48));
   if (ep.kind !== "episode") throw new Fail(400, "That is not an episode.");
   const list = (v: unknown) => { const l = Array.isArray(v) ? v : []; if (l.length > 1500) throw new Fail(413, "That is too much at once."); return l; };
@@ -501,7 +526,7 @@ async function bulk(env: WorkEnv, email: string, b: Data): Promise<Response> {
   return json({ ok: true });
 }
 
-async function save(env: WorkEnv, email: string, d: Doc, b: Data): Promise<Response> {
+export async function save(env: WorkEnv, email: string, d: Doc, b: Data): Promise<Response> {
   const cur = JSON.parse(d.data) as Data;
   const set = cleanData(b.set ?? {});
   const base = (b.base && typeof b.base === "object" ? b.base : {}) as Data;
@@ -594,7 +619,7 @@ async function dropTake(env: WorkEnv, email: string, b: Data): Promise<Response>
   return json({ ok: true, id });
 }
 
-async function media(req: Request, env: WorkEnv, url: URL, id: string): Promise<Response> {
+export async function media(req: Request, env: WorkEnv, url: URL, id: string): Promise<Response> {
   const d = await getDoc(env, str(id, 48), true);
   if (d.kind !== "file" || d.deleted === 2) throw new Fail(404, "Not found.");
   const f = JSON.parse(d.data) as { name: string; path: string; parts?: Part[]; size: number; mime: string; thumb?: string };
@@ -670,7 +695,7 @@ export async function workBackup(env: WorkEnv): Promise<void> {
 
 // ---- Claude's side of the Synology ----------------------------------------
 type Listed = { name: string; type: string; size?: number; mtime?: string };
-async function readText(env: WorkEnv, rel: string): Promise<string | null> {
+export async function readText(env: WorkEnv, rel: string): Promise<string | null> {
   const r = await fetch(nasUrl(env, rel), { cache: "no-store", headers: nasHeaders(env) });
   return r.ok ? r.text() : null;
 }

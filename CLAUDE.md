@@ -13,7 +13,7 @@ Client review portal for Genvyd. Separate from the marketing site (`genvyd-websi
   token, so only the Worker can read it. The Worker proxies media with Range support.
 - `public/`: plain HTML, CSS, JS. No build step. Hash routing.
 - `migrations/`: D1 schema. `npm run deploy` applies migrations then deploys.
-  0002 campaigns, 0003 item_tags, 0004 notify_state, 0005 files/views/email_alerts, 0006 members.welcomed_at, 0007 hidden, 0008 copy_items/copy_campaigns, 0009 rebuilds item_status to allow the 'rejected' (No) status, 0010 copy_items.ad_path/source + copy_imports, 0011 file_ids/file_renames + comments.parent_id, 0012 copy_items.card, 0013 campaign_summaries + campaign_events (append only), 0014 campaign_summaries.covered, 0015 results_views, 0016 invoices + portal_settings, 0017 invoices.stripe_* + stripe_state, 0018 files.held/released_at/released_by, 0019 and 0020 Workhouse. All keep existing data.
+  0002 campaigns, 0003 item_tags, 0004 notify_state, 0005 files/views/email_alerts, 0006 members.welcomed_at, 0007 hidden, 0008 copy_items/copy_campaigns, 0009 rebuilds item_status to allow the 'rejected' (No) status, 0010 copy_items.ad_path/source + copy_imports, 0011 file_ids/file_renames + comments.parent_id, 0012 copy_items.card, 0013 campaign_summaries + campaign_events (append only), 0014 campaign_summaries.covered, 0015 results_views, 0016 invoices + portal_settings, 0017 invoices.stripe_* + stripe_state, 0018 files.held/released_at/released_by, 0019, 0020 and 0021 Workhouse. All keep existing data.
 
 ## Roles
 
@@ -482,6 +482,19 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   episode_id, data, docs? }, written last; read for 2 days, safe to see twice, files stay where they are. `workFeed()` rewrites
   `_Workhouse/For Claude/feedback.md` (approvals, open comments, chat, to-dos, ideas, episodes, recent changes) and `workhouse.json` when
   `work_rev` changed. Notes between two people are left out.
+- Wireframes (episode tab `wire`, `wirePage()`): plain text in `data.wire` (older versions kept) played as a rough cartoon in an iframe
+  with `sandbox="allow-scripts"` only. The player (`kit.js`, `frame.html`) and `guide.md` live on the Synology in `_Workhouse/Kit/`, served by
+  `/api/work/kit/<name>`; only admin can write them (`POST kit`, or a starter pack with `kit: { name: text }`; `set: [{ id, set }]` fills
+  empty fields on things already here). Never commit them. The page does not redraw while a wireframe plays (`wirePlaying()`).
+- Connect your Claude (`src/connect.ts`, migration 0021): `CONNECT_HOST` (connect.genvyd.com) is a second address on this Worker, NOT behind
+  Cloudflare Access. `route()` hands it to `connect()` first, so it can only answer `/mcp`, `/.well-known/*`, `/register`, `/token` and signed
+  `/file/` links, and never touches a client table. Sign-in: Claude (OAuth, PKCE) sends the person to `clients.genvyd.com/workhouse/connect/`,
+  behind Access, where they press Allow (`connectPage()`, `/api/work/connect/*`). `appFor()` is the only list of places a code may go. Codes work
+  once, for 5 minutes; access tokens 1 hour; refresh tokens change on every use and an old one shuts the connection. Only hashes are stored
+  (`work_codes`, `work_grants`, `work_keys`), never in backups. Every call checks `work_members` again. Tools read everything a member sees except
+  notes between two people, and add work in the person's name ("with Claude" in the log); there is no delete tool, and replacing a script
+  moves old lines to the trash. Turn it all off by emptying `CONNECT_HOST`. Tests on this computer need a config without `routes`, or
+  wrangler reports every request as clients.genvyd.com.
 - Comments can be edited by their author (`comment/:id/edit`, `edited_at`, migration 0020).
 - `work_rev` goes up on every change; open pages poll `state?rev=` every 12 seconds.
 - This repo is public: never commit scripts, characters, pictures or people's emails here. Content is loaded

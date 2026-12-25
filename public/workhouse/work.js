@@ -121,7 +121,7 @@
       S = d.same ? { ...S, ...d } : d;
       if (!d.same) for (const [id, x] of fresh) { if (doc(id)) { if (!made.has(id)) fresh.delete(id); } else S.docs.push(x); }
       stackMap = null; head();
-      if (!d.same) { if (first || force || !typing()) draw(); else stale = true; }
+      if (!d.same) { if (first || force || (!typing() && !wirePlaying())) draw(); else stale = true; }
     } finally { busy = false; }
   }
   let stale = false, dragging = false, reading = null;
@@ -790,9 +790,20 @@
       return [h("h1", {}, "People and settings"), h("div", { class: "two even" }, h("div", { class: "stack gap" }, sect("Who's in", null, S.members.map((m) => h("div", { class: "row nowrap person" }, face(m.email), h("div", { class: "grow" }, h("strong", {}, m.name), h("div", { class: "sm muted" }, m.email), h("div", { class: "sm muted" }, m.last_seen ? "Last here " + ago(m.last_seen) : "Has not opened it yet")), S.me.admin && m.email !== S.me.email && btn("Remove", guard(async () => { if (await sure(`Remove ${m.name}? Their work stays.`, "Remove")) { await api("members/remove", { email: m.email }); await sync(true); } }), "small bad")))),
         S.me.admin && h("form", { class: "box", onsubmit: act(async (e) => { e.preventDefault(); await api("members", { email: e1.value, name: n1.value }); toast("Added. Now send them the link."); }) }, h("h3", {}, "Let someone in"), field("Name", n1), field("Email they will sign in with", e1), h("div", { class: "row" }, h("button", { class: "btn hot" }, "Add them"), btn([icon("copy"), "Copy the link"], copy(link))), h("p", { class: "sm muted" }, "They open the link, type that email, and get a code. No password. They cannot see your clients."))),
         h("div", { class: "stack gap" }, h("form", { class: "box", onsubmit: act(async (e) => { e.preventDefault(); await api("me", { name: nm.value, alerts: al.checked }); toast("Saved"); }) }, h("h3", {}, "You"), field("Your name", nm), S.mail && h("label", { class: "row nowrap" }, al, h("span", {}, "Email me when the others add or say something (at most every 15 minutes)")), h("div", {}, h("button", { class: "btn hot" }, "Save"))),
-          h("div", { class: "box" }, h("h3", {}, "Trash and backups"), h("p", { class: "sm muted" }, "Files are on the Synology in GenvydClients/_Workhouse. Scripts, notes and comments are copied there every night."), h("div", { class: "row" }, btn([icon("trash"), "Open the trash"], guard(trashBox), "small"), h("a", { class: "btn small", href: "/api/work/export", download: "" }, icon("down"), "Download all writing"), btn("Load a starter pack", starter, "small")))))];
+          claudeBox(), h("div", { class: "box" }, h("h3", {}, "Trash and backups"), h("p", { class: "sm muted" }, "Files are on the Synology in GenvydClients/_Workhouse. Scripts, notes and comments are copied there every night."), h("div", { class: "row" }, btn([icon("trash"), "Open the trash"], guard(trashBox), "small"), h("a", { class: "btn small", href: "/api/work/export", download: "" }, icon("down"), "Download all writing"), btn("Load a starter pack", starter, "small")))))];
     },
   };
+  /** Connect your own Claude account. The address and the list come from the server. */
+  let claude = null;
+  function claudeBox() {
+    const box = h("div", { class: "box" }, h("h3", {}, "Connect your Claude"), h("p", { class: "sm muted" }, "One moment..."));
+    const paint = () => { if (!claude.address) return box.remove(); box.replaceChildren(h("h3", {}, "Connect your Claude"), h("p", {}, "Your own Claude can read everything here and save new work back: scripts, storyboards, prompts and wireframe episodes you can play."),
+      h("ol", { class: "steps2" }, h("li", {}, "In Claude, open ", h("strong", {}, "Customize"), ", then ", h("strong", {}, "Connectors"), ", then ", h("strong", {}, "Add custom connector"), "."), h("li", {}, "Paste this address and press Add:", h("div", { class: "row nowrap addr" }, h("code", {}, claude.address), btn([icon("copy"), "Copy"], copy(claude.address), "small"))), h("li", {}, "Press ", h("strong", {}, "Connect"), ", sign in with your Workhouse email, and press ", h("strong", {}, "Allow"), ".")),
+      h("p", { class: "sm muted" }, "Then try: \"Look at the Workhouse and make a 2 minute wireframe for my hospital episode.\""),
+      claude.list.length ? h("div", { class: "stack" }, h("strong", {}, "Connected"), claude.list.map((g) => h("div", { class: "row end" }, h("span", { class: "sm" }, `${g.app}, last used ${ago(g.last_used)}`), btn("Disconnect", guard(async () => { await api("connect/off", { id: g.id }); claude = await api("connect/list"); paint(); toast("Disconnected"); }), "small bad")))) : null); };
+    if (claude) paint(); api("connect/list").then((x) => { claude = x; paint(); }).catch(() => box.remove());
+    return box;
+  }
   async function trashBox() {
     const r = await api("trash");
     modal("Trash", r.docs.length ? r.docs.map((d) => h("div", { class: "row end nowrap" }, h("span", { class: "grow" }, `${title(d)} (${{ task: "to-do", line: "script line" }[d.kind] || d.kind})`), btn("Bring back", guard(async (e) => { const b = e.target; await api(`doc/${d.id}/restore`, {}); b.closest(".row").remove(); }), "small"))) : h("p", {}, "The trash is empty."));
@@ -853,7 +864,7 @@
   }
   function episodePage(e, tab) {
     const note = h("span", { class: "saved" }), list = shots(e.id), fs = files((f) => f.episode_id === e.id), finals = videos(e), kit = { episode_id: e.id, show_id: e.show_id || "" }, open = comments(e.id).filter((c) => !c.done).length, tasks = by("task").filter((t) => t.episode_id === e.id).sort((a, b) => Number(!!a.data.done) - Number(!!b.data.done));
-    const items = [finals.length && ["watch", "Watch"], ["script", "Script"], ["shots", "Storyboard", list.length], ["files", "Files", fs.length], !isWide() && ["talk", "Talk", open + tasks.filter((t) => !t.data.done).length]].filter(Boolean);
+    const items = [finals.length && ["watch", "Watch"], ["script", "Script"], ["shots", "Storyboard", list.length], ["wire", "Wireframe"], ["files", "Files", fs.length], !isWide() && ["talk", "Talk", open + tasks.filter((t) => !t.data.done).length]].filter(Boolean);
     if (!items.some((x) => x[0] === tab)) tab = finals.length && (e.data.stage === "Done" || !scriptOf(e)) ? "watch" : "script";
     const side = () => [sect("Talk", null, talk(e.id)), sect("To-dos", null, h("div", {}, taskAdd(kit), tasks.map(taskRow)))];
     const rail = () => { const v = VIEW.get("rail", "pics"); return [seg("Beside the board", [["pics", "Pictures"], ["talk", open ? `Talk ${open}` : "Talk"]], v, (x) => VIEW.set("rail", x)), v === "talk" ? side() : picTray(e, kit)]; };
@@ -861,6 +872,7 @@
       watch: () => [finals.map(playerFor), h("div", {}, btn([icon("plus"), "Add another video"], () => chooseFiles({ ...kit, type: ekind(e) === "intro" ? "intro" : "episode" })))],
       script: () => scriptPage(e, note),
       shots: () => storyboard(e, list, kit),
+      wire: () => wirePage(e, note),
       files: () => [h("div", { class: "row end" }, h("p", { class: "muted" }, "Drawings, stills and clips for this episode."), h("div", { class: "row" }, btn([icon("draw"), "Draw"], () => sketch(kit)), btn([icon("up"), "Upload"], () => upload(kit), "hot"))), grid(fs, none("file", "Nothing here yet. You can drop files anywhere on this page."))],
       talk: side,
     }[tab]();
@@ -879,6 +891,32 @@
     return h("div", { class: "verdict" + (done ? " done" : no.length ? " redo" : "") }, h("div", { class: "row" }, h("button", { type: "button", class: "btn small", "aria-pressed": String(yes.includes(me)), onclick: () => set({ v: yes.includes(me) ? "" : "yes" }) }, yes.includes(me) ? "Approved" : "Approve"), h("button", { type: "button", class: "btn small", "aria-pressed": String(no.includes(me)), onclick: () => (no.includes(me) ? set({ v: "" }) : ask()) }, "Needs changes")),
       h("p", { class: "sm" }, done ? "Approved by everyone" : [no.length && `Changes asked by ${said(no)}`, yes.length && `Approved by ${said(yes)}`, wait.length && (yes.length || no.length) && `Waiting on ${said(wait)}`].filter(Boolean).join(". ") || "Not approved yet"));
   }
+  // ---- wireframes: plain text the Workhouse plays as a rough cartoon --------
+  let kit0 = null; const wires = new Map(); // the player of each episode, kept so a refresh does not stop it
+  function wirePage(e, note) {
+    const text = e.data.wire || "";
+    let w = wires.get(e.id);
+    if (!w) {
+      const frame = h("iframe", { sandbox: "allow-scripts", title: "Wireframe", class: "wire", allow: "autoplay" }), msg = h("p", { class: "sm" });
+      w = { frame, msg, sent: null, ready: false, send(t) { if (!w.ready || w.sent === t) return; w.sent = t; frame.contentWindow.postMessage({ script: t }, "*"); } };
+      wires.clear(); wires.set(e.id, w);
+    }
+    w.want = text;
+    const box = quiet(e, "wire", note, { placeholder: "The wireframe text goes here", "aria-label": "Wireframe text", class: "wiretext" }, true);
+    const edit = h("details", { class: "stack", open: w.open || !text }, h("summary", {}, "The text behind it"), h("div", { class: "stack" }, h("p", { class: "sm muted" }, "Change it and press Play it. Your Claude can write this for you (People and settings, Connect your Claude)."), box, h("div", { class: "row" }, btn("Play it", guard(async () => { await flush(); w.sent = null; w.want = box.value; w.open = true; if (!w.frame.isConnected) { await sync(true); draw(); } else w.send(box.value); }), "hot"), btn([icon("clock"), "Older versions"], older(e, "wire", () => box)), btn([icon("file"), "How to write one"], guard(async () => { modal("How to write a wireframe", h("pre", { class: "guide" }, await wireFile("guide.md")), { cls: "wide" }); })))));
+    edit.ontoggle = () => { w.open = edit.open; };
+    const stage = h("div", { class: "stack wirebox" }, text ? w.frame : none("episode", "No wireframe yet. It is a rough cartoon to test the story: simple drawings, computer voices and sounds."), w.msg);
+    // An iframe starts over whenever it is moved, so put the script back in each time it wakes up.
+    if (text) loadWire(w).catch((x) => { w.msg.textContent = x.message; });
+    return [stage, edit];
+  }
+  const wirePlaying = () => [...wires.values()].some((w) => w.play && w.frame.isConnected);
+  const wireFile = async (n) => { const r = await fetch("/api/work/kit/" + n); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Could not load the wireframe player."); return r.text(); };
+  async function loadWire(w) {
+    kit0 ||= Promise.all([wireFile("frame.html"), wireFile("kit.js")]).then(([f, k]) => `${f}<script>${k.replace(/<\/script/gi, "<\\/script")}<\/script>`).catch((x) => { kit0 = null; throw x; });
+    const page = await kit0; if (!w.frame.srcdoc) w.frame.srcdoc = page;
+  }
+  addEventListener("message", (m) => { for (const w of wires.values()) if (m.source === w.frame.contentWindow && m.data?.wire) { if ("play" in m.data) { w.play = m.data.play; if (!w.play && stale && !typing()) draw(); } else if (m.data.ready) { w.play = false; w.ready = true; w.sent = null; w.send(w.want); } else w.msg.textContent = m.data.bad ? "Something in the text needs fixing. " + m.data.bad : ""; } });
   const watching = new Map(); // which version is showing, by its newest version
   /** A finished video with a switch for its versions. */
   function playerFor(f) {
@@ -1341,13 +1379,15 @@
     input.onchange = guard(async () => {
       const pack = JSON.parse(await input.files[0].text());
       if (pack.app !== "workhouse-starter" || !Array.isArray(pack.docs)) throw new Error("That is not a starter pack file.");
-      const all = [...pack.docs, ...(pack.files || [])], bar = h("progress", { max: all.length, value: 0 }), msg = h("p"); out.replaceChildren(msg, bar);
+      const all = [...(pack.docs || []), ...(pack.files || [])], bar = h("progress", { max: all.length, value: 0 }), msg = h("p"); out.replaceChildren(msg, bar);
       const bad = []; input.disabled = true;
       for (const d of all) {
         msg.textContent = `Adding ${d.data?.title || d.data?.name || d.name || "..."}`;
         try { await api(d.url ? "import" : "doc", { ...d, quiet: true }); } catch (e) { if (e.login) throw e; bad.push(`${d.name || d.data?.title}: ${e.message}`); }
         bar.value++;
       }
+      for (const [name, text] of Object.entries(pack.kit || {})) { msg.textContent = `Adding the wireframe player: ${name}`; try { await api("kit", { name, text }); kit0 = null; } catch (e) { bad.push(`${name}: ${e.message}`); } }
+      for (const c of pack.set || []) { try { const d = doc(c.id); if (d && !Object.keys(c.set).some((k) => d.data[k])) await api("doc/" + c.id, { set: c.set }); } catch (e) { bad.push(`${c.id}: ${e.message}`); } }
       await sync(true);
       msg.textContent = "Making previews...";
       for (const d of pack.files || []) { const f = doc(d.id); if (f && !f.data.thumb) await sendThumb(f.id, await makeThumb(src(f), f.data.mime)); }

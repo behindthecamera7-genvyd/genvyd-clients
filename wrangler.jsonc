@@ -8,7 +8,9 @@
   // The workers.dev address is switched off so nobody can skip the login.
   "workers_dev": false,
   "preview_urls": false,
-  "routes": [{ "pattern": "clients.genvyd.com", "custom_domain": true }],
+  // connect.genvyd.com is only for Workhouse members' own Claude (src/connect.ts). It is not behind
+  // Cloudflare Access: it checks its own tokens, and signing in still happens on clients.genvyd.com.
+  "routes": [{ "pattern": "clients.genvyd.com", "custom_domain": true }, { "pattern": "connect.genvyd.com", "custom_domain": true }],
 
   "assets": {
     "directory": "./public",
@@ -27,6 +29,8 @@
   ],
 
   "vars": {
+    // Workhouse members connect their own Claude here. Empty turns it off.
+    "CONNECT_HOST": "connect.genvyd.com",
     // Emails that see every client and the admin page. Comma separated.
     "ADMIN_EMAILS": "behindthecamera7@gmail.com",
     // Zero Trust team domain, e.g. "genvyd.cloudflareaccess.com".

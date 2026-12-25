@@ -11,12 +11,15 @@
  */
 
 import { makePdf, PdfCanvas, hex, tint, type PdfBlock } from "./pdf";
+import { connect } from "./connect";
 import { workhouse, workDigest, workBackup, workTick, WORK_DIR } from "./workhouse";
 
 export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
   ADMIN_EMAILS: string;
+  CONNECT_HOST?: string;
+  CONNECT_ORIGIN?: string;
   TEAM_DOMAIN: string;
   POLICY_AUD: string;
   MEDIA_ORIGIN: string;
@@ -1170,6 +1173,16 @@ async function route(req: Request, env: Env): Promise<Response> {
   const isApi = path.startsWith("/api/");
   const isMedia = path.startsWith("/media/");
 
+  // connect.genvyd.com: people's own Claude, Workhouse only. It never reaches anything below this line.
+  if (env.CONNECT_HOST && url.host === env.CONNECT_HOST) return connect(req, env);
+
+  if (path.startsWith("/workhouse/connect")) {
+    // The Allow page may not be shown inside another site.
+    const got = await env.ASSETS.fetch(req);
+    if (!got.ok) return got;
+    const page = new Response(got.body, { headers: { "content-type": path.endsWith(".js") ? "text/javascript" : "text/html; charset=utf-8", "x-frame-options": "DENY", "content-security-policy": "frame-ancestors 'none'", "referrer-policy": "no-referrer", "cache-control": "no-store" } });
+    return page;
+  }
   if (!isApi && !isMedia) return env.ASSETS.fetch(req);
 
   // Stripe calls this one path without a Cloudflare Access login; its signature is checked instead.
