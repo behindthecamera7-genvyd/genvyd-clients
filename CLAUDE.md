@@ -450,6 +450,11 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   you can page through (`pager()`); the browser Back button closes windows (`history.state.dlg`; navigate with `go()`,
   never by setting `location.hash` from inside a window). Uploads run in the corner (`#tray`) while you keep working.
   `draw()` rebuilds the page and reuses pictures already on screen. Search everything: `/` or Cmd+K (`finder()`).
+- Storyboard (`storyboard()`, route tab still `shots`): `boardDrag()` is pointer based so it works with a finger (hold,
+  then move). Drag shots to reorder, pictures from the tray onto a frame (sets `file`) or between frames (new shot), shots
+  into Set aside (`data.aside`, left out of `shots()`). `change()` keeps an Undo stack for the open episode. Order is
+  `data.ord`, a number between its neighbours (`slot()`). `playThrough()` plays it like a rough cut using `secs`.
+  Episode `data.shape` is `wide` or `tall`.
 - `work_rev` goes up on every change; open pages poll `state?rev=` every 12 seconds.
 - This repo is public: never commit scripts, characters, pictures or people's emails here. Content is loaded
   with a starter pack file (`{ app: "workhouse-starter", docs, files, covers }`), safe to load twice.

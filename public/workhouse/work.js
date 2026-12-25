@@ -56,7 +56,7 @@
   const src = (f) => `/api/work/media/${f.id}`;
   const thumb = (f) => (f.data.thumb ? src(f) + "?thumb=1" : isImg(f) ? src(f) : null);
   const files = (fn) => by("file").filter(fn).sort((a, b) => b.created_at - a.created_at);
-  const shots = (ep) => by("shot").filter((s) => s.episode_id === ep).sort((a, b) => (a.data.ord || 0) - (b.data.ord || 0));
+  const shots = (ep) => by("shot").filter((s) => s.episode_id === ep && !s.data.aside).sort((a, b) => (a.data.ord || 0) - (b.data.ord || 0));
   const size = (n) => (n > 1e9 ? (n / 1e9).toFixed(1) + " GB" : n > 1e6 ? Math.round(n / 1e6) + " MB" : Math.max(1, Math.round((n || 0) / 1e3)) + " KB");
   const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
   function ago(t) {
@@ -81,8 +81,8 @@
       if (!d.same) { if (first || force || !typing()) draw(); else stale = true; }
     } finally { busy = false; }
   }
-  let stale = false;
-  const typing = () => { const a = document.activeElement; return !!document.querySelector("dialog[open]") || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) || [...document.querySelectorAll("video,audio")].some((v) => !v.paused); };
+  let stale = false, dragging = false;
+  const typing = () => { const a = document.activeElement; return dragging || !!document.querySelector("dialog[open]") || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) || [...document.querySelectorAll("video,audio")].some((v) => !v.paused); };
   const refresh = () => sync(true);
   const act = (fn) => guard(async (...a) => { const r = await fn(...a); await refresh(); return r; });
   document.addEventListener("focusout", () => setTimeout(() => { if (stale && !typing() && !saves.size) draw(); }, 400));
@@ -151,6 +151,7 @@
     prompt: '<path d="M5 7l5 5-5 5M13 18h7"/>', link: '<path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/>',
     disk: '<rect x="3" y="5" width="18" height="6" rx="2"/><rect x="3" y="13" width="18" height="6" rx="2"/><path d="M7 8v.1M7 16v.1" stroke-width="3"/>',
     copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h9"/>', trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>', down: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
+    play: '<path d="M7 4.500v15l12-7.500z" fill="currentColor"/>', pause: '<path d="M8 5v14M16 5v14" stroke-width="4"/>', undo: '<path d="M8 5L4 9l4 4"/><path d="M4 9h10a5.500 5.500 0 0 1 0 11h-3"/>', voice: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.500 9a4 4 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11"/>',
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', star: '<path d="M12 3l2.700 5.700 6.300.8-4.600 4.300 1.200 6.200L12 17l-5.600 3 1.200-6.200L3 9.500l6.300-.8z"/>', people: '<circle cx="9" cy="8" r="4"/><path d="M2 20a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8M18 14a7 7 0 0 1 4 6"/>',
   };
   const icon = (n) => { const s = h("span", { class: "ic", "aria-hidden": "true" }); s.innerHTML = `<svg viewBox="0 0 24 24">${ICONS[n]}</svg>`; return s; };
@@ -505,8 +506,8 @@
   function nextStep(e) {
     const l = shots(e.id), bare = l.filter((s) => !doc(s.data.file)).length;
     if (!e.data.script) return ["Next: write the script", "script", "Open the script"];
-    if (!l.length) return ["Next: break the script into shots", "shots", "Open the shots"];
-    if (bare) return [`${bare} of ${l.length} shots still need a picture or clip`, "shots", "Open the shots"];
+    if (!l.length) return ["Next: break the script into shots", "shots", "Open the storyboard"];
+    if (bare) return [`${bare} of ${l.length} shots still need a picture or clip`, "shots", "Open the storyboard"];
     return ["Every shot has a picture or clip. Next: edit it together", "files", "Open the files"];
   }
   const iso = () => { const t = new Date(); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`; };
@@ -625,9 +626,10 @@
   }
   function episodePage(e, tab) {
     const note = h("span", { class: "saved" }), list = shots(e.id), fs = files((f) => f.episode_id === e.id), finals = fs.filter((f) => f.data.type === "episode"), kit = { episode_id: e.id, show_id: e.show_id || "" }, open = comments(e.id).filter((c) => !c.done).length, tasks = by("task").filter((t) => t.episode_id === e.id).sort((a, b) => Number(!!a.data.done) - Number(!!b.data.done));
-    const items = [finals.length && ["watch", "Watch"], ["script", "Script"], ["shots", "Shots", list.length], ["files", "Files", fs.length], !isWide() && ["talk", "Talk", open + tasks.filter((t) => !t.data.done).length]].filter(Boolean);
+    const items = [finals.length && ["watch", "Watch"], ["script", "Script"], ["shots", "Storyboard", list.length], ["files", "Files", fs.length], !isWide() && ["talk", "Talk", open + tasks.filter((t) => !t.data.done).length]].filter(Boolean);
     if (!items.some((x) => x[0] === tab)) tab = finals.length && (e.data.stage === "Done" || !e.data.script) ? "watch" : "script";
     const side = () => [sect("Talk", null, talk(e.id)), sect("To-dos", null, h("div", {}, taskAdd(kit), tasks.map(taskRow)))];
+    const rail = () => { const v = VIEW.get("rail", "pics"); return [seg("Beside the board", [["pics", "Pictures"], ["talk", open ? `Talk ${open}` : "Talk"]], v, (x) => VIEW.set("rail", x)), v === "talk" ? side() : picTray(e, kit)]; };
     const body = {
       watch: () => finals.map((f) => h("figure", { class: "player" }, h("video", { src: src(f), controls: true, playsinline: true, preload: "metadata", poster: thumb(f) }), h("figcaption", { class: "row end" }, h("strong", {}, title(f)), btn("Comment on it", () => openFile(f.id), "small")))),
       script: () => { const box = auto(e, "script", h("textarea", { id: "script", class: "quiet sheet", value: e.data.script || "", placeholder: "Scene 1.\n\nZIP: Hi, ice!", "aria-label": "Script" }), note); return [h("div", { class: "stack" }, h("h3", {}, "Pitch"), quiet(e, "pitch", note, { placeholder: "What happens, and why is it funny?", "aria-label": "Pitch" }, true)), h("div", { class: "stack" }, h("div", { class: "row end" }, h("h3", {}, "Script"), btn([icon("clock"), "Older versions"], older(e, "script", () => box), "small")), box)]; },
@@ -638,27 +640,147 @@
     const at = stageNo(e);
     return [h("div", { class: "top" }, crumb(showHash(e.show_id, "episodes"), doc(e.show_id) ? title(doc(e.show_id)) : "All shows"), h("div", { class: "row nowrap" }, h("div", { class: "grow" }, quiet(e, "title", note, { class: "quiet h1", "aria-label": "Episode title" })), note, heart(e), ibtn("more", "More", (ev) => menu(ev, [["copy", "Copy it all for Claude", copy(() => brief(doc(e.id) || e))], ["file", "Change the cover", () => chooseFile("Pick a cover", async (id) => { await api("doc/" + e.id, { set: { cover: id } }); await sync(true); }, { ...kit, type: "concept" })], ["clock", e.data.date ? `Out ${dateText(e.data.date)}` : "Set the show or release date", () => detailsBox(e)], ["trash", "Move to trash", trashIt(e, () => go(showHash(e.show_id, "episodes"))), "bad"]]))),
       h("div", { class: "stages", role: "group", "aria-label": "Stage" }, STAGES.map((st, i) => h("button", { type: "button", class: i < at ? "past" : "", "aria-pressed": String(i === at), title: `Move to ${st}`, onclick: () => setField(e, "stage", st) }, st))), tabs("episode-" + e.id, items, tab)),
-      h("div", { class: isWide() ? "withside" : "" }, h("div", { class: "stack gap" }, body), isWide() && h("aside", { class: "rail" }, side()))];
+      tab === "shots" ? boardDrag(h("div", { class: isWide() ? "withside" : "" }, h("div", { class: "stack gap" }, body), isWide() && h("aside", { class: "rail", "data-ykeep": "rail" }, tab === "shots" ? rail() : side())), e) : h("div", { class: isWide() ? "withside" : "" }, h("div", { class: "stack gap" }, body), isWide() && h("aside", { class: "rail", "data-ykeep": "rail" }, tab === "shots" ? rail() : side()))];
   }
   const DOT = { "To do": "", "Making it": "making", "Got it": "got", Redo: "redo" };
-  /** Put a shot at a place in the order, renumbering only when it has to. */
-  async function placeShot(ep, id, to) {
-    const list = shots(ep), from = list.findIndex((s) => s.id === id); if (from < 0 || from === to || to < 0 || to >= list.length) return;
-    const [s] = list.splice(from, 1); list.splice(to, 0, s);
-    const a = list[to - 1]?.data.ord, b = list[to + 1]?.data.ord, mid = a == null ? b - 1 : b == null ? a + 1 : (a + b) / 2;
-    const change = Number.isFinite(mid) && mid !== a && mid !== b ? [[s, mid]] : list.map((x, i) => [x, i + 1]).filter(([x, n]) => x.data.ord !== n);
-    change.forEach(([x, n]) => { x.data.ord = n; }); draw();
-    for (const [x, n] of change) await api("doc/" + x.id, { set: { ord: n } });
-    await sync(true);
+  const aside = (ep) => by("shot").filter((s) => s.episode_id === ep && s.data.aside).sort((a, b) => (a.data.ord || 0) - (b.data.ord || 0));
+  const undo = []; // ways back from the last few moves on the board
+  /** Save some shots: change the screen first, then the server. */
+  async function saveShots(changes) {
+    for (const [id, set] of changes) { const x = doc(id); if (x) Object.assign(x.data, set); }
+    draw();
+    try { for (const [id, set] of changes) await api("doc/" + id, { set }); } finally { await sync(true); }
+  }
+  /** Same, and remember how it was, so Undo can put it back. */
+  async function change(changes, made) {
+    const was = changes.map(([id, set]) => [id, Object.fromEntries(Object.keys(set).map((k) => [k, doc(id)?.data[k] ?? null]))]);
+    undo.push(async () => { if (made) await api(`doc/${made}/trash`, {}); await saveShots(was.filter(([id]) => doc(id))); }); if (undo.length > 30) undo.shift();
+    await saveShots(changes);
+  }
+  /** Order numbers that put something in front of a shot (or last). Renumbers the rest only when it has to. */
+  function slot(list, before) {
+    const i = before ? list.findIndex((s) => s.id === before) : list.length, a = list[i - 1]?.data.ord, b = list[i]?.data.ord;
+    const mid = !list.length ? 1 : a == null ? b - 1 : b == null ? a + 1 : (a + b) / 2;
+    if (Number.isFinite(mid) && mid !== a && mid !== b) return [mid, []];
+    return [i + 1, list.map((s, n) => [s.id, { ord: n < i ? n + 1 : n + 2 }])];
+  }
+  async function putShot(ep, id, before) {
+    if (before === id) return;
+    const all = shots(ep), at = all.findIndex((s) => s.id === id); if (at >= 0 && (all[at + 1]?.id || null) === (before || null)) return;
+    const [ord, rest] = slot(all.filter((s) => s.id !== id), before);
+    await change([...rest, [id, { ord, aside: false }]]);
+  }
+  async function placeShot(ep, id, to) { const list = shots(ep).filter((s) => s.id !== id); if (to >= 0 && to <= list.length) await putShot(ep, id, list[to]?.id); }
+  async function makeShot(e, before, data = {}) {
+    const [ord, rest] = slot(shots(e.id), before), r = await api("doc", { kind: "shot", episode_id: e.id, show_id: e.show_id || null, data: { what: "", secs: 5, status: "To do", ...data, ord } });
+    await sync(true); await change(rest, r.id); return r.id;
+  }
+
+  /** Dragging that works with a mouse, a pen and a finger (hold, then move). */
+  function boardDrag(root, e) {
+    root.addEventListener("dragstart", (ev) => ev.preventDefault());
+    root.addEventListener("pointerdown", (ev) => {
+      const from = ev.target.closest("[data-shot],[data-pic]"); if (!from || ev.button || dragging) return;
+      const touch = ev.pointerType === "touch", x0 = ev.clientX, y0 = ev.clientY; let x = x0, y = y0, on = false, ghost, drop = null, raf, timer;
+      const clear = () => root.querySelectorAll(".before,.after,.onto,.over").forEach((n) => n.classList.remove("before", "after", "onto", "over"));
+      const aim = () => {
+        clear(); drop = null;
+        const el = document.elementFromPoint(x, y); if (!el || el.closest(".shelf,.rail")) return;
+        const off = el.closest("[data-aside]"); if (off && from.dataset.shot) { off.classList.add("over"); drop = { aside: true }; return; }
+        const box = el.closest(".frames"); if (!box) return;
+        const cells = [...box.querySelectorAll("[data-shot]")]; if (!cells.length) { drop = { before: null }; return; }
+        const far = (r) => Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom) * 3);
+        const cell = el.closest("[data-shot]") || cells.reduce((a, c) => (far(c.getBoundingClientRect()) < far(a.getBoundingClientRect()) ? c : a)), r = cell.getBoundingClientRect(), p = (x - r.left) / r.width, i = cells.indexOf(cell);
+        if (from.dataset.pic && p > 0.22 && p < 0.78) { cell.classList.add("onto"); drop = { onto: cell.dataset.shot }; return; }
+        // Dropped on the middle of a frame, a shot takes that frame's place.
+        const own = cells.indexOf(from), first = p < (own < 0 || from.dataset.pic ? 0.5 : own < i ? 0.3 : 0.7);
+        cell.classList.add(first ? "before" : "after"); drop = { before: first ? cell.dataset.shot : cells[i + 1]?.dataset.shot || null };
+      };
+      let armed = false; // no scrolling until the finger has left the edge it started from
+      const tick = () => { let up = 80 - y, down = y - (innerHeight - (isWide() ? 60 : 165)); if (up <= 0 && down <= 0) armed = true; if (!armed) up = down = 0; if (up > 0) scrollBy(0, -Math.min(18, up / 3)); else if (down > 0) scrollBy(0, Math.min(18, down / 3)); if (up > 0 || down > 0) aim(); raf = requestAnimationFrame(tick); };
+      const lift = () => {
+        on = dragging = true; const p = from.querySelector(".pic") || from, w = Math.min(p.getBoundingClientRect().width, 210);
+        ghost = h("div", { class: "ghost", css: { width: w + "px" } }, p.cloneNode(true)); document.body.append(ghost); from.classList.add("lifted"); document.body.classList.add("grabbing"); navigator.vibrate?.(12); show(); raf = requestAnimationFrame(tick);
+      };
+      const show = () => { ghost.style.transform = `translate(${x}px,${y}px) translate(-50%,-55%) rotate(-2deg)`; aim(); };
+      const move = (m) => { if (m.pointerId !== ev.pointerId) return; x = m.clientX; y = m.clientY; if (on) return show(); if (Math.hypot(x - x0, y - y0) > 7) { if (touch) end(); else lift(); } };
+      const hold = (t) => { if (on) t.preventDefault(); };
+      const key = (k) => { if (k.key === "Escape") { drop = null; end(); } };
+      const end = () => {
+        clearTimeout(timer); cancelAnimationFrame(raf); clear(); ghost?.remove(); from.classList.remove("lifted"); document.body.classList.remove("grabbing");
+        removeEventListener("pointermove", move); removeEventListener("pointerup", done); removeEventListener("pointercancel", stop); removeEventListener("keydown", key); document.removeEventListener("touchmove", hold); root.removeEventListener("contextmenu", menuOff);
+        dragging = false;
+      };
+      const stop = () => { drop = null; end(); };
+      const menuOff = (c) => { if (touch) c.preventDefault(); };
+      const done = guard(async (u) => {
+        if (u.pointerId !== ev.pointerId) return; const was = on, d = drop; end(); if (!was) return;
+        // The click that follows a drag is not a tap on the frame.
+        const eat = (c) => { c.preventDefault(); c.stopPropagation(); }; addEventListener("click", eat, true); setTimeout(() => removeEventListener("click", eat, true), 60);
+        if (!d) return; const { shot, pic: file } = from.dataset;
+        if (shot) { if (d.aside) { if (!doc(shot).data.aside) await change([[shot, { aside: true }]]); } else await putShot(e.id, shot, d.before); }
+        else if (d.onto) await change([[d.onto, { file }]]); else await makeShot(e, d.before, { file });
+      });
+      addEventListener("pointermove", move); addEventListener("pointerup", done); addEventListener("pointercancel", stop); addEventListener("keydown", key); document.addEventListener("touchmove", hold, { passive: false }); root.addEventListener("contextmenu", menuOff);
+      if (touch) timer = setTimeout(lift, 280);
+    });
+    return root;
+  }
+
+  const still = (f) => pic(f, { draggable: "false" });
+  function frame(s, i, ids) {
+    const f = doc(s.data.file), n = comments(s.id).length;
+    return h("button", { type: "button", class: "frame", "data-shot": s.id, onclick: () => openShot(s.id, ids) },
+      h("span", { class: "pic" }, still(f) || h("span", { class: "todo" }, icon("file"), "Needs a picture"), i != null && h("b", {}, String(i + 1)), f && isVid(f) && h("i"), h("em", {}, `${s.data.secs || 0}s`)), h("span", { class: "what" }, s.data.what || "Describe this shot"), s.data.line && h("q", {}, s.data.line), h("span", { class: "sm muted meta" }, h("span", { class: "dot2 " + (DOT[s.data.status] || "") }, s.data.status || "To do"), n ? h("span", {}, icon("chat"), n) : null));
+  }
+  /** The pictures you can drag onto the board. */
+  function picTray(e, kit, strip) {
+    const used = new Set(shots(e.id).map((s) => s.data.file)), key = "pt", box = h("div", { class: strip ? "strip2" : "tray2", "data-keep": strip ? "strip" : null });
+    const all = files((f) => thumb(f) && f.data.type !== "episode"), rank = (f) => (f.episode_id === e.id ? 0 : f.show_id === e.show_id ? 1 : 2), pool = all.filter((f) => rank(f) < 2 || drafts.get(key)).sort((a, b) => rank(a) - rank(b) || b.created_at - a.created_at);
+    const paint = () => { const q = (drafts.get(key) || "").toLowerCase(), l = (q ? all : pool).filter((f) => !q || [title(f), f.data.prompt, doc(f.data.character) && title(doc(f.data.character))].join(" ").toLowerCase().includes(q)).slice(0, 80); box.replaceChildren(...(l.length ? l.map((f) => h("button", { type: "button", class: "drag" + (used.has(f.id) ? " used" : ""), "data-pic": f.id, title: title(f), onclick: () => openFile(f.id, l.map((x) => x.id)) }, h("span", { class: "pic" }, still(f), used.has(f.id) && h("u", {}, "Used"), isVid(f) && h("i")), !strip && h("span", { class: "sm" }, title(f)))) : [h("p", { class: "muted sm" }, q ? "Nothing matches." : "No pictures yet.")])); };
+    paint();
+    if (strip) return box;
+    const q = h("input", { type: "search", placeholder: "Search pictures", "aria-label": "Search pictures", value: drafts.get(key) || "", oninput: () => { drafts.set(key, q.value); paint(); } });
+    return h("div", { class: "stack" }, h("p", { class: "sm muted" }, "Drag one onto a frame, or between two frames to make a new shot."), h("div", { class: "row" }, btn([icon("plus"), "Add"], () => upload(kit), "small hot"), btn([icon("draw"), "Draw"], () => sketch(kit), "small")), q, box);
   }
   function storyboard(e, list, kit) {
-    const newShot = guard(async () => { const r = await api("doc", { kind: "shot", ...kit, data: { ord: Math.max(0, ...list.map((s) => s.data.ord || 0)) + 1, what: "", secs: 5, status: "To do" } }); await sync(true); openShot(r.id); });
-    if (!list.length) return [none("episode", "Break the script into shots. Each one gets its line, its prompt and its picture or clip.", "Add the first shot", newShot)];
-    const secs = list.reduce((n, s) => n + (Number(s.data.secs) || 0), 0), got = list.filter((s) => s.data.status === "Got it").length, ids = list.map((s) => s.id);
-    return [h("div", { class: "row end" }, h("p", { class: "muted" }, `${clock(secs)} long, about ${secs} credits. ${got} of ${list.length} done.`), h("div", { class: "row" }, btn([icon("copy"), "Copy all prompts"], copy(() => list.map((s, i) => `Shot ${i + 1}\n${s.data.prompt || "(no prompt yet)"}`).join("\n\n")), "small"), btn([icon("plus"), "Add a shot"], newShot, "hot"))),
-      h("div", { class: "frames" }, list.map((s, i) => { const f = doc(s.data.file), n = comments(s.id).length; const b = h("button", { type: "button", class: "frame", draggable: isWide() ? "true" : null, onclick: () => openShot(s.id, ids), ondragstart: (ev) => ev.dataTransfer.setData("text/plain", s.id), ondragover: (ev) => { ev.preventDefault(); b.classList.add("over"); }, ondragleave: () => b.classList.remove("over"), ondrop: guard((ev) => { ev.preventDefault(); b.classList.remove("over"); const id = ev.dataTransfer.getData("text/plain"); if (ids.includes(id)) return placeShot(e.id, id, i); }) },
-        h("span", { class: "pic" }, pic(f) || h("span", { class: "todo" }, icon("file"), "Needs a picture"), h("b", {}, String(i + 1)), f && isVid(f) && h("i"), h("em", {}, `${s.data.secs || 0}s`)), h("span", { class: "what" }, s.data.what || "Describe this shot"), s.data.line && h("q", {}, s.data.line), h("span", { class: "sm muted meta" }, h("span", { class: "dot2 " + (DOT[s.data.status] || "") }, s.data.status || "To do"), n ? h("span", {}, icon("chat"), n) : null)); return b; }),
-        h("button", { type: "button", class: "frame new", onclick: newShot }, h("span", { class: "pic" }, icon("plus")), h("span", { class: "what" }, "Add a shot")))];
+    const newShot = guard(async () => { const id = await makeShot(e, null); openShot(id); }), parked = aside(e.id), tall = e.data.shape === "tall", big = VIEW.get("board", "small") === "big", ids = list.map((s) => s.id), off = parked.map((s) => s.id);
+    const secs = list.reduce((n, s) => n + (Number(s.data.secs) || 0), 0), bare = list.filter((s) => !doc(s.data.file)).length, shelf = !isWide() && VIEW.get("shelf", "") === "on";
+    const back = h("button", { type: "button", class: "btn small", disabled: !undo.length, onclick: guard(async () => { const f = undo.pop(); if (f) await f(); }) }, icon("undo"), isWide() ? "Undo" : ""); back.setAttribute("aria-label", "Undo the last move");
+    const root = h("div", { class: "stack gap boardroot" },
+      h("div", { class: "stack" }, h("div", { class: "row end" }, h("div", { class: "row" }, btn([icon("play"), "Play it through"], () => playThrough(e), "hot", { disabled: !list.length }), back, !isWide() && btn([icon("file"), "Pictures"], () => VIEW.set("shelf", shelf ? "" : "on"), shelf ? "on" : "", { "aria-pressed": String(shelf) })),
+        h("div", { class: "row" }, seg("Shape", [["wide", "Wide"], ["tall", "Tall"]], tall ? "tall" : "wide", (v) => setField(e, "shape", v)), isWide() && seg("Size", [["small", "Small"], ["big", "Big"]], big ? "big" : "small", (v) => VIEW.set("board", v)), ibtn("more", "Storyboard options", (ev) => menu(ev, [["copy", "Copy all prompts", copy(() => list.map((s, i) => `Shot ${i + 1}\n${s.data.prompt || "(no prompt yet)"}`).join("\n\n"))], ["plus", "Add an empty shot", newShot]])))),
+        list.length ? h("div", { class: "strip", "aria-label": "Timing" }, list.map((s, i) => h("button", { type: "button", css: { "flex-grow": Math.max(1, Number(s.data.secs) || 0) }, "aria-label": `Shot ${i + 1}, ${s.data.secs || 0} seconds`, title: `Shot ${i + 1}, ${s.data.secs || 0}s`, onclick: () => { const c = root.querySelector(`[data-shot="${s.id}"]`); c?.scrollIntoView({ block: "center" }); c?.classList.add("found2"); setTimeout(() => c?.classList.remove("found2"), 1200); } }, still(doc(s.data.file)), h("b", {}, String(i + 1))))) : null,
+        h("p", { class: "muted sm" }, `${count(list.length, "shot")}, ${clock(secs)} long${bare ? `, ${bare} still ${bare === 1 ? "needs" : "need"} a picture` : ""}. ${matchMedia("(hover:hover)").matches ? "Drag frames to rearrange them." : "Hold a frame, then drag it to rearrange."}`)),
+      h("div", { class: `frames${tall ? " tallf" : ""}${big && isWide() ? " bigf" : ""}` }, list.map((s, i) => frame(s, i, ids)), h("button", { type: "button", class: "frame new", onclick: newShot }, h("span", { class: "pic" }, icon("plus")), h("span", { class: "what" }, "Add a shot"))),
+      h("section", { class: "asides stack", "data-aside": "" }, h("div", {}, h("h3", {}, "Set aside"), h("p", { class: "sm muted" }, "Drag shots here to try the episode without them. Drag them back any time.")), parked.length ? h("div", { class: `parked${tall ? " tallf" : ""}` }, parked.map((s) => frame(s, null, off))) : null),
+      shelf ? h("div", { class: "shelf" }, picTray(e, kit, true), ibtn("plus", "Add pictures", () => upload(kit))) : null);
+    return [root];
+  }
+
+  /** Plays the board like a rough cut: each picture for its seconds, clips moving, lines as captions. */
+  function playThrough(e, from = 0) {
+    const list = shots(e.id); if (!list.length) return;
+    let i = from, t = 0, last = 0, going = true, raf, aloud = ls.get("aloud") === "1";
+    const screen = h("div", { class: "screen" + (e.data.shape === "tall" ? " tallf" : "") }), cap = h("p", { class: "cap" }), bars = list.map((s, n) => h("button", { type: "button", "aria-label": `Shot ${n + 1}`, css: { "flex-grow": Math.max(1, Number(s.data.secs) || 0) }, onclick: () => show(n) }, h("span"))), info = h("span", { class: "sm" });
+    const hush = () => { try { speechSynthesis.cancel(); } catch { /* no voices here */ } };
+    const say = (s) => { hush(); if (!aloud || !s.data.line) return; try { speechSynthesis.speak(new SpeechSynthesisUtterance(s.data.line.replace(/(^|\n)\s*[A-Z][A-Z '&]+(\([^)]*\))?:/g, "$1"))); } catch { /* no voices here */ } };
+    const show = (n) => {
+      i = Math.max(0, Math.min(list.length - 1, n)); t = 0; const s = list[i], f = doc(s.data.file), small = f && thumb(f);
+      screen.querySelectorAll("video").forEach((v) => v.pause());
+      if (f && isVid(f)) { const v = h("video", { src: src(f), poster: small, playsinline: true }); screen.replaceChildren(v); v.volume = aloud ? 0.25 : 1; if (going) v.play().catch(() => { v.muted = true; v.play().catch(() => {}); }); }
+      else screen.replaceChildren(f ? h("img", { src: src(f), alt: "", css: small ? { "background-image": `url("${small}")` } : {} }) : h("div", { class: "card2" }, h("strong", {}, `Shot ${i + 1}`), h("p", {}, s.data.what || "Nothing here yet")));
+      cap.textContent = s.data.line || ""; cap.hidden = !s.data.line; const nx = doc(list[i + 1]?.data.file); if (nx && isImg(nx)) new Image().src = src(nx); say(s); paint();
+    };
+    const paint = () => { const s = list[i], secs = Number(s.data.secs) || 3; bars.forEach((b, n) => { b.firstChild.style.width = n < i ? "100%" : n > i ? "0" : Math.min(100, (t / secs) * 100) + "%"; }); info.textContent = `Shot ${i + 1} of ${list.length}`; pause.replaceChildren(icon(going ? "pause" : "play")); pause.setAttribute("aria-label", going ? "Pause" : "Play"); };
+    const run = (on) => { going = on; const v = screen.querySelector("video"); if (v) on ? v.play().catch(() => {}) : v.pause(); try { on ? speechSynthesis.resume() : speechSynthesis.pause(); } catch { /* fine */ } paint(); };
+    const pause = ibtn("pause", "Pause", () => { if (!going && i === list.length - 1 && t >= (Number(list[i].data.secs) || 3)) { going = true; show(0); } else run(!going); });
+    const voice = h("button", { type: "button", class: "btn small", "aria-pressed": String(aloud), onclick: () => { aloud = !aloud; ls.set("aloud", aloud ? "1" : "0"); voice.setAttribute("aria-pressed", String(aloud)); if (aloud) say(list[i]); else hush(); } }, icon("voice"), "Read the lines");
+    const tick = (now) => { const dt = last ? Math.min(0.2, (now - last) / 1000) : 0; last = now; if (going) { t += dt; if (t >= (Number(list[i].data.secs) || 3)) { if (i < list.length - 1) show(i + 1); else run(false); } else paint2(); } raf = requestAnimationFrame(tick); };
+    const paint2 = () => { bars[i].firstChild.style.width = Math.min(100, (t / (Number(list[i].data.secs) || 3)) * 100) + "%"; };
+    const d = modal("Play it through", h("div", { class: "playbox" }, h("div", { class: "row end nowrap" }, h("strong", { class: "grow" }, title(e)), info, ibtn("close", "Close", () => d.close())), h("div", { class: "house" }, screen, cap), h("div", { class: "bars" }, bars), h("div", { class: "row end nowrap" }, h("div", { class: "row nowrap" }, ibtn("back", "Shot before", () => show(i - 1)), pause, ibtn("next", "Next shot", () => show(i + 1))), voice)), { bare: true, cls: "play", light: true, closed: () => { cancelAnimationFrame(raf); hush(); } });
+    d.addEventListener("keydown", (k) => { if (k.key === "ArrowRight") show(i + 1); else if (k.key === "ArrowLeft") show(i - 1); else if (k.key === " " && k.target.tagName !== "BUTTON") { k.preventDefault(); pause.click(); } });
+    show(i); raf = requestAnimationFrame(tick);
   }
   function openShot(id, ids) {
     const s0 = doc(id); if (!s0) return toast("That shot is in the trash.");
@@ -666,7 +788,7 @@
       const f = doc(s.data.file), note = h("span", { class: "saved" }), order = shots(s.episode_id), i = order.findIndex((x) => x.id === s.id), kit = { episode_id: s.episode_id, show_id: s.show_id || "", type: "shot" };
       const swap = () => chooseFile("Picture or clip for this shot", async (fid) => { await api("doc/" + s.id, { set: { file: fid } }); await sync(true); again(); }, kit);
       const p = auto(s, "prompt", h("textarea", { class: "tall", "aria-label": "Prompt", value: s.data.prompt || "", rows: 4 }), note);
-      return [h("div", { class: "head" }, h("div", { class: "row nowrap" }, nav.prev(), h("h2", {}, `Shot ${i + 1}`), h("span", { class: "muted sm" }, `of ${order.length}`), nav.next()), h("div", { class: "row nowrap" }, note, ibtn("more", "More", (ev) => menu(ev, [i > 0 && ["back", "Move earlier", guard(async () => { await placeShot(s.episode_id, s.id, i - 1); again(); })], i < order.length - 1 && ["next", "Move later", guard(async () => { await placeShot(s.episode_id, s.id, i + 1); again(); })], ["trash", "Remove shot", trashIt(s, () => nav.dlg.close()), "bad"]])), nav.close())),
+      return [h("div", { class: "head" }, h("div", { class: "row nowrap" }, nav.prev(), h("h2", {}, i < 0 ? "Set aside" : `Shot ${i + 1}`), i >= 0 && h("span", { class: "muted sm" }, `of ${order.length}`), nav.next()), h("div", { class: "row nowrap" }, note, ibtn("more", "More", (ev) => menu(ev, [i > 0 && ["back", "Move earlier", guard(async () => { await placeShot(s.episode_id, s.id, i - 1); again(); })], i >= 0 && i < order.length - 1 && ["next", "Move later", guard(async () => { await placeShot(s.episode_id, s.id, i + 1); again(); })], i >= 0 ? ["down", "Set aside", guard(async () => { await change([[s.id, { aside: true }]]); nav.dlg.close(); })] : ["plus", "Put back on the board", guard(async () => { await putShot(s.episode_id, s.id, null); again(); })], ["trash", "Remove shot", trashIt(s, () => nav.dlg.close()), "bad"]])), nav.close())),
         h("div", { class: "two even" }, h("div", { class: "stack" }, h("div", { class: "stage" }, f ? (isVid(f) ? h("video", { src: src(f), poster: thumb(f), controls: true, playsinline: true, preload: "metadata" }) : h("button", { type: "button", class: "plain", "aria-label": "Open the picture", onclick: () => openFile(f.id) }, pic(f, { loading: null }) || title(f))) : h("button", { type: "button", class: "plain todo", onclick: swap }, icon("file"), "Add a picture or clip")), f && h("div", {}, btn("Swap it", swap, "small")), seg("Status", Object.keys(DOT).map((x) => [x, x]), s.data.status || "To do", guard(async (v) => { s.data.status = v; await api("doc/" + s.id, { set: { status: v } }); })), ),
           h("div", { class: "stack fields" }, field("What we see", auto(s, "what", h("textarea", { value: s.data.what || "", rows: 2 }), note)), field("Line", auto(s, "line", h("textarea", { value: s.data.line || "", rows: 1 }), note)), h("div", { class: "stack" }, h("div", { class: "row end" }, h("strong", {}, "Prompt"), btn([icon("copy"), "Copy"], copy(() => p.value), "small")), p), h("div", { css: { width: "120px" } }, field("Seconds", auto(s, "secs", h("input", { type: "number", min: 0, max: 600, inputmode: "numeric", value: s.data.secs ?? "" }), note)))), h("div", { class: "stack" }, h("h3", {}, "Talk"), talk(s.id)))];
     });
@@ -730,6 +852,7 @@
     stale = false;
     const hash = location.hash.slice(1) || "home", r = route();
     if (r.key !== "home") newsFrom = null;
+    if (lastHash && lastHash.split("/")[0] !== hash.split("/")[0]) undo.length = 0;
     let out;
     if (r.key === "file") { const f = doc(r.id); out = showPage(doc(f?.show_id), "files"); if (hash !== lastHash) setTimeout(() => openFile(r.id), 0); }
     else if (r.key === "show") out = r.id === "all" ? showPage(null, r.tab) : doc(r.id)?.kind === "show" ? showPage(doc(r.id), r.tab) : null;
@@ -741,7 +864,9 @@
     // Reuse pictures that are already on screen, so a refresh never makes them blink.
     const pool = new Map(); app.querySelectorAll("img").forEach((i) => { const a = pool.get(i.src) || []; a.push(i); pool.set(i.src, a); });
     for (const k of kids) k.querySelectorAll?.("img").forEach((i) => { const old = pool.get(i.src)?.pop(); if (old) { old.className = i.className; i.replaceWith(old); } });
+    const ry = $(".rail", app)?.scrollTop || 0;
     app.replaceChildren(...kids);
+    if ($(".rail", app)) $(".rail", app).scrollTop = ry;
     grow(app);
     app.querySelectorAll("[data-keep]").forEach((x) => { x.scrollLeft = keep[x.dataset.keep] || 0; });
     // Moving between the tabs of one page keeps you where the tabs are.
@@ -759,7 +884,7 @@
   const hasFiles = (e) => e.dataTransfer?.types?.includes("Files");
   addEventListener("dragover", (e) => { if (hasFiles(e)) { e.preventDefault(); document.body.classList.add("dropping"); } });
   addEventListener("dragleave", (e) => { if (!e.relatedTarget) document.body.classList.remove("dropping"); });
-  addEventListener("drop", (e) => { document.body.classList.remove("dropping"); if (!e.dataTransfer?.files?.length) return; e.preventDefault(); upload(ctx(), [...e.dataTransfer.files]); });
+  addEventListener("drop", (e) => { document.body.classList.remove("dropping"); if (!e.dataTransfer?.files?.length) return; e.preventDefault(); const f = e.target.closest?.("[data-shot]")?.dataset.shot, c = ctx(); upload(f ? { ...c, type: "shot", then: (id) => change([[f, { file: id }]]) } : c, f ? [e.dataTransfer.files[0]] : [...e.dataTransfer.files]); });
 
   sync().catch((e) => { document.body.classList.add("shut"); app.replaceChildren(h("div", { class: "empty" }, h("h2", {}, e.status === 403 ? "Not on the list yet" : "Could not open the Workhouse"), h("p", {}, e.message), btn("Try again", () => location.reload(), "hot"), h("a", { href: "/cdn-cgi/access/logout" }, "Sign in with a different email"))); });
   setInterval(() => { if (!document.hidden && S.me) sync().catch((e) => { if (e.login) toast(e.message); }); }, 12000);
