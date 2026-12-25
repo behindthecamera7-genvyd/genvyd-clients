@@ -32,7 +32,7 @@ export type Doc = {
   id: string; kind: string; show_id: string | null; episode_id: string | null; data: string; deleted: number;
   created_by: string; created_at: number; updated_by: string; updated_at: number;
 };
-export type Member = { email: string; name: string; alerts: number; last_seen: number | null; last_at: string | null };
+export type Member = { email: string; name: string; alerts: number; last_seen: number | null; last_at: string | null; view?: string; focus?: string };
 export type Data = Record<string, unknown>;
 type Part = { p: string; s: number };
 
@@ -45,7 +45,9 @@ const INBOX_DIR = "From Claude";
 const FEED_DIR = "For Claude";
 /** The wireframe player and its guide. Kept on the Synology, not in this public repo, because it draws the characters. */
 export const KIT_DIR = "Kit";
-const KIT_FILES: Record<string, string> = { "kit.js": "text/plain", "frame.html": "text/plain", "guide.md": "text/plain" };
+const KIT_FILES: Record<string, string> = { "kit.js": "text/plain", "frame.html": "text/plain", "guide.md": "text/plain", "look.md": "text/plain" };
+/** Claude skills the team shares, kept next to the player and only downloaded. */
+const KIT_SKILLS = ["workhouse-videos.zip", "video-prompting.zip", "reference-sheets.zip"];
 /** Cloudflare refuses request bodies over 100 MB, so the page sends bigger files in pieces. */
 const PART = 80 * 1024 * 1024;
 const MAX_PARTS = 40;
@@ -54,7 +56,9 @@ export const LABEL: Record<string, string> = { show: "show", episode: "episode",
 /** Fields whose old wording is kept, so nobody's writing is ever lost. */
 const KEEP = ["script", "pitch", "prompt", "text", "about", "wire"];
 /** Set by the server only. */
-const LOCKED = ["path", "parts", "size", "mime", "thumb", "yes", "no"];
+const LOCKED = ["path", "parts", "size", "mime", "thumb", "yes", "no", "maker", "makerAt"];
+/** "I'm making this" lasts two days, so a forgotten one does not block the other person. */
+export const CLAIM_FOR = 2 * 24 * 3600_000;
 const IMPORT_HOSTS = ["d8j0ntlcm91z4.cloudfront.net", "d2ol7oe51mr4n9.cloudfront.net"];
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const ID = /^[a-z0-9][a-z0-9-]{5,47}$/;
@@ -200,6 +204,11 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
   if (seg[0] === "connect") return connectPage(req, env, me, seg[1] || "");
   if (seg[0] === "kit" && GET) {
     const name = seg[1] || "";
+    if (KIT_SKILLS.includes(name)) {
+      const z = await fetch(nasUrl(env, `${KIT_DIR}/${name}`), { headers: nasHeaders(env) }).catch(() => null);
+      if (!z?.ok) throw new Fail(404, "That skill is not on the Synology yet.");
+      return new Response(z.body, { headers: { "content-type": "application/zip", "content-disposition": `attachment; filename="${name}"`, "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+    }
     if (!Object.hasOwn(KIT_FILES, name)) throw new Fail(404, "Not found.");
     const t = await readText(env, `${KIT_DIR}/${name}`);
     if (t === null) throw new Fail(404, "The wireframe player is not on the Synology yet.");
@@ -321,6 +330,7 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
       ]);
       return json({ ok: true });
     }
+    if (act === "claim") return json(await claim(env, me, d, b.on !== false));
     if (act === "vote") {
       const has = await env.DB.prepare("SELECT 1 FROM work_votes WHERE doc_id = ? AND email = ?").bind(d.id, email).first();
       await env.DB.batch([
@@ -403,6 +413,16 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
     return json({ ok: true });
   }
 
+  if (seg[0] === "me" && seg[1] === "view") {
+    await env.DB.prepare("UPDATE work_members SET view = ? WHERE email = ?").bind(b.view === "simple" ? "simple" : "full", email).run();
+    return json({ ok: true });
+  }
+  if (seg[0] === "me" && seg[1] === "focus") {
+    const e = await getDoc(env, str(b.id, 48));
+    if (e.kind !== "episode") throw new Fail(400, "Pick an episode.");
+    await env.DB.batch([env.DB.prepare("UPDATE work_members SET focus = ? WHERE email = ?").bind(e.id, email), log(env, email, e.id, `is working on "${titleOf(JSON.parse(e.data))}"`), bump(env)]);
+    return json({ ok: true });
+  }
   if (seg[0] === "me") {
     const name = str(b.name, 40) || me.name;
     // Turning alerts on starts from now, so nobody gets a pile of old news.
@@ -437,16 +457,31 @@ export function insert(env: WorkEnv, email: string, d: { id: string; kind: strin
   ).bind(d.id, d.kind, d.show_id, d.episode_id, JSON.stringify(d.data), d.deleted, email, now(), email, now());
 }
 
+/** "I'm making this": one person at a time, checked in the database so two people pressing at once cannot both get it. */
+export async function claim(env: WorkEnv, me: Member, d: Doc, on: boolean): Promise<{ ok: true }> {
+  if (d.kind !== "shot") throw new Fail(400, "Only shots can be taken.");
+  const mine = "COALESCE(json_extract(data, '$.maker'), '') = ?";
+  const r = on
+    ? await env.DB.prepare(`UPDATE work_docs SET data = json_set(data, '$.maker', ?, '$.makerAt', ?, '$.status', 'Making it'), updated_by = ?, updated_at = ? WHERE id = ? AND (${mine} OR COALESCE(json_extract(data, '$.maker'), '') = '' OR COALESCE(json_extract(data, '$.makerAt'), 0) < ?)`).bind(me.email, now(), me.email, now(), d.id, me.email, now() - CLAIM_FOR).run()
+    : await env.DB.prepare(`UPDATE work_docs SET data = json_set(json_remove(data, '$.maker', '$.makerAt'), '$.status', CASE WHEN json_extract(data, '$.status') = 'Making it' THEN 'To do' ELSE json_extract(data, '$.status') END), updated_at = ? WHERE id = ? AND ${mine}`).bind(now(), d.id, me.email).run();
+  if (!r.meta.changes) {
+    const who = await env.DB.prepare("SELECT m.name FROM work_docs d JOIN work_members m ON m.email = json_extract(d.data, '$.maker') WHERE d.id = ?").bind(d.id).first<{ name: string }>();
+    if (on) throw new Fail(409, `${who?.name || "Someone"} is already making this one. Pick another shot, or ask them.`);
+  }
+  await bump(env).run();
+  return { ok: true };
+}
+
 async function state(env: WorkEnv, url: URL, me: Member, admin: boolean): Promise<Response> {
   const at = str(url.searchParams.get("at"), 80);
   const known = Number(url.searchParams.get("rev") || 0);
   const [, revR, memR] = await env.DB.batch([
     env.DB.prepare("UPDATE work_members SET last_seen = ?, last_at = ? WHERE email = ?").bind(now(), at, me.email),
     env.DB.prepare("SELECT n FROM work_rev WHERE id = 1"),
-    env.DB.prepare("SELECT email, name, alerts, last_seen, last_at FROM work_members ORDER BY created_at"),
+    env.DB.prepare("SELECT email, name, alerts, last_seen, last_at, focus FROM work_members ORDER BY created_at"),
   ]);
   const rev = (revR.results[0] as { n: number }).n;
-  const base = { rev, now: now(), me: { email: me.email, name: me.name, alerts: !!me.alerts, admin }, mail: !!(env.CLIENT_NOTIFY_FROM && env.RESEND_API_KEY), members: memR.results };
+  const base = { rev, now: now(), me: { email: me.email, name: me.name, alerts: !!me.alerts, admin, view: me.view || "" }, mail: !!(env.CLIENT_NOTIFY_FROM && env.RESEND_API_KEY), members: memR.results };
   if (rev === known) return json({ ...base, same: true });
   const [docs, comments, votes, logs] = await env.DB.batch([
     env.DB.prepare("SELECT * FROM work_docs WHERE deleted = 0 ORDER BY created_at"),
@@ -570,7 +605,7 @@ async function folderFor(env: WorkEnv, showId: string | null): Promise<string> {
   return safeName(titleOf(JSON.parse(d.data)), "Shared").replace(/[.\s]+$/, "") || "Shared";
 }
 
-async function importFile(env: WorkEnv, email: string, b: Data): Promise<Response> {
+export async function importFile(env: WorkEnv, email: string, b: Data): Promise<Response> {
   const id = str(b.id, 48) || newId();
   if (!ID.test(id)) throw new Fail(400, "Bad id.");
   if (await env.DB.prepare("SELECT 1 FROM work_docs WHERE id = ?").bind(id).first()) return json({ ok: true, id, existed: true });

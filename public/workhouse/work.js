@@ -221,7 +221,7 @@
   }
   /** What a new thing should belong to, judging by the page you are on. */
   function ctx() {
-    const r = route(), d = doc(r.id);
+    const r = route(), d = doc(r.id) || (S.me && simple() && (r.key === "home" || r.key === "people") ? focusOf(S.me.email) : null);
     if (!d) return {};
     if (d.kind === "show") return { show_id: d.id };
     if (d.kind === "episode") return { show_id: d.show_id || "", episode_id: d.id };
@@ -763,6 +763,70 @@
   const VIEW = { get: (k, d) => ls.get("v-" + k) || d, set: (k, v) => { ls.set("v-" + k, v); draw(); } };
   let newsFrom = null;
 
+  // ---- the simple view --------------------------------------------------------
+  // One episode at a time in three steps, plus one page for what everyone is on. The full view is the rest of this file.
+  const simple = () => (S.me.view || (S.me.admin ? "full" : "simple")) === "simple";
+  const setView = guard(async (v) => { await flush(); await api("me/view", { view: v }); S.me.view = v; lastHash = null; if (location.hash.slice(1) && location.hash !== "#home") go("home"); await sync(true); });
+  /** What someone is on: what they picked, or else the unfinished episode of theirs that changed last. */
+  const focusOf = (email) => { const f = doc(S.members.find((m) => m.email === email)?.focus); return f?.kind === "episode" ? f : by("episode").filter((e) => e.created_by === email && e.data.stage !== "Done" && ekind(e) !== "intro").sort((a, b) => b.updated_at - a.updated_at)[0]; };
+  const onIt = (e) => S.members.filter((m) => focusOf(m.email)?.id === e.id);
+  const CLAIM = 2 * 24 * 3600e3;
+  const makerOf = (s) => (s.data.maker && s.data.status === "Making it" && Date.now() - s.data.makerAt < CLAIM ? s.data.maker : "");
+  /** "I'm making this", so two people never make (or pay for) the same shot. */
+  const claimBtn = (s, then, label = doc(s.data.file) ? "I'll make the clip" : "I'll make this") => { const m = makerOf(s), take = (on) => guard(async (ev) => { ev?.stopPropagation(); await flush(); await api(`doc/${s.id}/claim`, { on }); await sync(true); then?.(); }); return m === S.me.email ? h("span", { class: "row" }, h("span", { class: "claim mine" }, "You're making this"), btn("Give it back", take(false), "small")) : m ? h("span", { class: "claim" }, face(m), `${name(m)} is making this`) : btn(label, take(true), "small"); };
+  /** A request for the person's own Claude: one press opens it there, typed in and ready to send. */
+  function askClaude(heading, text, type) {
+    const key = "ask" + heading, more = type && h("textarea", { rows: 1, placeholder: type, "aria-label": type, value: drafts.get(key) || "" }), all = () => "Use my Workhouse connector. " + text + (more ? " " + more.value.trim() : ""), go2 = h("a", { class: "btn hot", target: "_blank", rel: "noopener" }, "Open in my Claude");
+    const set = () => { go2.href = "https://claude.ai/new?q=" + encodeURIComponent(all()); }; set();
+    if (more) more.oninput = () => { drafts.set(key, more.value); set(); };
+    return h("div", { class: "ask" }, h("div", { class: "stack" }, h("strong", {}, heading), more || h("p", { class: "sm" }, `"${text}"`)), h("div", { class: "row" }, go2, btn([icon("copy"), "Copy"], copy(all), "small")));
+  }
+  const setFocus = guard(async (id) => { await api("me/focus", { id }); go("home"); await sync(true); });
+  function pickFocus() {
+    const eps = by("episode").filter((e) => ekind(e) !== "intro").sort((a, b) => Number(b.created_by === S.me.email) - Number(a.created_by === S.me.email) || b.updated_at - a.updated_at), t = h("input", { placeholder: "What's it called?", "aria-label": "Name of a new episode", maxlength: 200 });
+    const row = (e) => { const w = onIt(e).filter((m) => m.email !== S.me.email); return h("button", { type: "button", onclick: guard(async () => { if (w.length && !(await sure(`${w.map((m) => m.name).join(" and ")} is on "${title(e)}" right now. Work on it together?`, "Yes, together"))) return; d.close(); await setFocus(e.id); }) }, h("span", { class: "mini" }, epCover(e)), h("span", { class: "grow" }, h("strong", {}, title(e)), h("span", { class: "sm muted" }, [doc(e.show_id) && title(doc(e.show_id)), w.length ? `${w.map((m) => m.name).join(" and ")} is on this` : `started by ${name(e.created_by)}`].filter(Boolean).join(", ")))); };
+    const show = by("show").length > 1 && showPick(focusOf(S.me.email)?.show_id || by("show")[0]?.id);
+    const d = modal("What are you working on?", [h("div", { class: "found" }, eps.slice(0, 30).map(row)), h("form", { class: "stack box", onsubmit: guard(async (ev) => { ev.preventDefault(); const v = t.value.trim(); if (!v) return t.focus(); const twin = eps.find((e) => squash(title(e)) === squash(v)); if (twin && !(await sure(`There is already an episode called "${title(twin)}". Make a second one?`, "Make another"))) return; const x = await api("doc", { kind: "episode", show_id: show ? show.value || null : by("show")[0]?.id || null, data: { title: v, type: "episode", stage: "Idea" } }); d.close(); await setFocus(x.id); }) }, h("strong", {}, "Or start a new one"), t, show && field("Show", show), h("button", { class: "btn hot" }, "Start it"))], { light: true });
+  }
+  const STEPS3 = [["write", "Write it"], ["see", "See it"], ["make", "Make it"]];
+  function simpleEpisode(e, tab, base) {
+    const note = h("span", { class: "saved" }), list = shots(e.id), finals = videos(e), script = scriptOf(e), text = e.data.wire, T = title(e), kit = { episode_id: e.id, show_id: e.show_id || "" }, mates = others(), mine = focusOf(S.me.email)?.id === e.id, on = onIt(e).filter((m) => m.email !== S.me.email);
+    if (tab === "script") return [crumb(base + "/write", "Done writing"), h("div", { class: "row end" }, h("h1", {}, T), note), scriptPage(e, note)];
+    tab = { shots: "make", files: "make", wire: "see", watch: "see", talk: "write" }[tab] || (STEPS3.some(([k]) => k === tab) ? tab : finals.length || text ? "see" : "write");
+    const did = { write: !!script, see: !!text || !!finals.length, make: list.length > 0 && list.every((s) => doc(s.data.file)) };
+    const body = {
+      write: () => [h("div", { class: "stack" }, h("h2", {}, "What happens?"), quiet(e, "pitch", note, { class: "quiet sheet", placeholder: "Tell it like you'd tell a friend. A few lines is plenty.", "aria-label": "What happens in this episode" }, true)),
+        script ? h("div", { class: "stack" }, h("div", { class: "row end" }, h("h2", {}, "The script"), h("a", { class: "btn small", href: `#${base}/script` }, "Change it")), h("div", { class: "scriptview" }, script)) : null,
+        askClaude(script ? "Want changes? Ask your Claude" : "Let your Claude write the script", script ? `Read my episode "${T}" and make the script funnier, but keep it calm and gentle for little kids. Show me the changes before you save.` : `Read my episode "${T}" and write a script for it with our characters. Show me first, then save it.`),
+        !script && h("div", {}, h("a", { class: "btn", href: `#${base}/script` }, "I'll write it myself"))],
+      see: () => { const w = text ? wirePage(e, note)[0] : null; return [finals.length ? finals.map(playerFor) : null, w, askClaude(text ? "Want something different?" : "Turn it into a rough cartoon", text ? `Change the wireframe of my episode "${T}". Here is what I want:` : `Make a 2 minute wireframe for my episode "${T}" so I can watch it in the Workhouse.`, text && "Make the ending funnier..."), !text && !finals.length && h("p", { class: "muted" }, "It shows up right here a few seconds after your Claude saves it.")]; },
+      make: () => { const ids = list.map((s) => s.id); return [h("p", {}, "The real pictures and clips. Press \"I'll make this\" before you start one, so nobody else makes it too."),
+        list.length ? h("div", { class: "makes" }, list.map((s, i) => { const f = doc(s.data.file); return h("article", {}, h("button", { type: "button", class: "pic", "aria-label": `Open shot ${i + 1}`, onclick: () => openShot(s.id, ids) }, pic(f) || h("b", {}, String(i + 1)), f && isVid(f) && h("i")), h("div", { class: "stack" }, h("strong", {}, `${i + 1}. ${s.data.what || "Shot"}`), h("div", { class: "row" }, f ? h("span", { class: "claim done" }, isVid(f) ? "Clip is in" : "Picture is in") : null, f && isVid(f) ? null : claimBtn(s), s.data.prompt && btn([icon("copy"), "Prompt"], copy(s.data.prompt), "small"), btn([icon("up"), f ? "Swap" : "Add it"], () => chooseFiles({ ...kit, type: "shot", then: async (id) => { await api("doc/" + s.id, { set: { file: id, status: "Got it" } }); } }), "small")))); })) : null,
+        list.length ? askClaude("Let your Claude make one", `Open my episode "${T}", read the look guide, and help me make the next shot nobody has taken, using my Higgsfield. Tell me the cost first.`) : askClaude("First, split it into shots", `Read my episode "${T}" and the look guide, then add a storyboard with a short prompt for each shot. Show me the list first.`),
+        h("div", { class: "row" }, btn([icon("up"), "Upload files"], () => upload(kit)), btn([icon("file"), "How we make it match"], guard(async () => { modal("How our videos match", h("pre", { class: "guide" }, await wireFile("look.md")), { cls: "wide" }); }))), (() => { const fs = files((f) => f.episode_id === e.id && !isFinal(f) && !list.some((s) => s.data.file === f.id)); return fs.length ? sect("Other files for this one", null, grid(fs)) : null; })()]; },
+    }[tab]();
+    return [h("div", { class: "top" }, h("div", { class: "row end" }, h("span", { class: "muted" }, mine ? "You're working on" : on.length ? `${on.map((m) => m.name).join(" and ")} is working on` : "Episode"), h("div", { class: "row" }, !mine && btn("Work on this", () => setFocus(e.id), "small hot"), btn(mine ? "Switch" : "Back to mine", mine ? pickFocus : () => go("home"), "small"))), h("div", { class: "row nowrap" }, h("div", { class: "grow" }, quiet(e, "title", note, { class: "quiet h1", "aria-label": "Episode title" })), note),
+      h("nav", { class: "steps3", "aria-label": "Steps" }, STEPS3.map(([k, t], i) => h("a", { href: `#${base}/${k}`, "aria-current": k === tab ? "page" : null, class: did[k] ? "did" : "" }, h("b", { "aria-hidden": "true" }, did[k] ? "✓" : String(i + 1)), t, did[k] ? h("span", { class: "vh" }, " (done)") : null)))),
+      h("div", { class: "stack gap" }, body), sect("Talk about it", mates.length ? h("button", { type: "button", class: "link", onclick: () => tell(doc(e.id) || e) }, mates.length > 1 ? "Send it to someone" : `Send it to ${mates[0].name}`) : null, talk(e.id))];
+  }
+  function whoCard(m) {
+    const e = focusOf(m.email), l = by("shot").filter((s) => makerOf(s) === m.email), me = m.email === S.me.email;
+    return h("article", { class: "whocard" }, h("div", { class: "row nowrap" }, face(m.email), h("div", { class: "grow" }, h("strong", {}, me ? "You" : m.name), h("div", { class: "sm muted" }, m.last_seen ? (S.now - m.last_seen < 45000 ? "Here now" : `Here ${ago(m.last_seen)}`) : "Has not opened it yet"))),
+      e ? h("a", { href: me && simple() ? "#home" : "#episode-" + e.id }, h("span", { class: "pic" }, epCover(e)), h("strong", {}, title(e)), h("span", { class: "sm muted" }, nextStep(e)[0])) : h("p", { class: "muted" }, "Nothing picked yet."),
+      l.length ? h("p", { class: "sm" }, `Making now: ${l.map((s) => s.data.what || "a shot").join(", ")}`) : null, me && btn(e ? "Switch" : "Pick something", pickFocus, "small"));
+  }
+  const together = () => [h("h1", {}, "Together"), h("div", { class: "whos" }, S.members.map(whoCard)), sect("Ideas", null, h("div", {}, quickAdd("Type an idea. Bad ones count.", "idea-simple", (v) => ({ kind: "idea", show_id: focusOf(S.me.email)?.show_id || null, data: { title: v } })), h("div", { class: "news" }, by("idea").filter((d) => !doc(d.data.used)).sort((a, b) => b.created_at - a.created_at).slice(0, 5).map((d) => h("button", { type: "button", onclick: () => ideaBox(d) }, face(d.created_by), h("span", {}, title(d))))))), sect("Chat", null, h("div", { class: "narrow" }, talk("chat", null, "Message everyone"), h("span", { id: "chatend" })))];
+  function simplePage(r) {
+    if (r.key === "together" || r.key === "chat") { ls.set("chat", String(Math.max(0, ...comments("chat").map((c) => c.id)))); return together(); }
+    if (r.key === "people") return pages.people();
+    if (r.key === "episode") { const d = doc(r.id); return d?.kind === "episode" ? simpleEpisode(d, r.tab, "episode-" + d.id) : null; }
+    if (r.key === "file") { const f = doc(r.id), e = doc(f?.episode_id); setTimeout(() => openFile(r.id), 0); return e ? simpleEpisode(e, "make", "episode-" + e.id) : together(); }
+    if (r.key === "character") { const d = doc(r.id); return d?.kind === "character" ? characterPage(d) : null; }
+    const e = focusOf(S.me.email);
+    return e ? simpleEpisode(e, TABS3[r.key] ? r.key : r.tab, "home") : [h("h1", {}, `Hey ${S.me.name}`), none("episode", "Pick the one thing you want to work on. Everything else stays out of the way.", "Pick an episode", pickFocus)];
+  }
+  const TABS3 = { write: 1, see: 1, make: 1 };
+
   const pages = {
     home() {
       const shows = by("show"), eps = by("episode").filter((e) => e.data.stage !== "Done").sort((a, b) => b.updated_at - a.updated_at), mine = by("task").filter((t) => !t.data.done && (!t.data.who || t.data.who === S.me.email)).sort((a, b) => (a.data.due || "9").localeCompare(b.data.due || "9"));
@@ -771,7 +835,7 @@
       if (!shows.length) return [h("h1", {}, `Hey ${S.me.name}`), none("shows", "Everything lives inside a show. Make one, then fill it with episodes, characters and pictures.", "New show", () => add("show"))];
       const e = eps[0], done = newest(files(isFinal)).slice(0, 8);
       const hero = e && (() => { const [msg, tab, label] = nextStep(e); return h("section", { class: "hero" }, h("a", { class: "pic", href: `#episode-${e.id}`, "aria-label": title(e) }, epCover(e)), h("div", { class: "stack" }, h("p", { class: "muted" }, "Pick up where you left off"), h("h2", {}, title(e)), h("div", { class: "row" }, showTag(e.show_id), steps(e), h("span", { class: "sm muted" }, STAGES[stageNo(e)])), h("p", {}, msg), h("div", { class: "row" }, h("a", { class: "btn hot", href: `#episode-${e.id}/${tab}` }, label), eps[1] && h("a", { class: "btn", href: "#show-all/episodes" }, `See all ${eps.length} in the works`)))); })();
-      return [h("h1", {}, `Hey ${S.me.name}`), hero, h("div", { class: "two homecols" }, h("div", { class: "stack gap" }, sect("Shows", null, h("div", { class: "cards trio" }, shows.map(showCard))), done.length ? sect("Watch", null, grid(done)) : null),
+      return [h("h1", {}, `Hey ${S.me.name}`), hero, h("div", { class: "two homecols" }, h("div", { class: "stack gap" }, S.members.length > 1 ? sect("Who's on what", null, h("div", { class: "whos" }, S.members.map(whoCard))) : null, sect("Shows", null, h("div", { class: "cards trio" }, shows.map(showCard))), done.length ? sect("Watch", null, grid(done)) : null),
         h("div", { class: "stack gap" }, sect("Your to-dos", h("a", { href: "#todo" }, "See all"), h("div", {}, taskAdd(), mine.slice(0, 5).map(taskRow), !mine.length && h("p", { class: "muted sm pad8" }, "Nothing waiting on you."))),
           noteLog(), sect("What's new", null, h("div", { class: "news" }, S.log.slice(0, 8).map((l) => newsRow(l, l.id > newsFrom && l.email !== S.me.email)), !S.log.length && h("p", { class: "muted sm" }, "Everything you all do shows up here.")))))];
     },
@@ -784,13 +848,17 @@
       ls.set("chat", String(Math.max(0, ...comments("chat").map((c) => c.id)))); if (lastHash !== "chat") setTimeout(() => scrollTo(0, document.body.scrollHeight), 30);
       return [h("div", {}, h("h1", {}, "Chat"), h("p", { class: "muted" }, "For anything that doesn't belong to one episode or picture.")), h("div", { class: "chat narrow" }, talk("chat", null, "Message everyone"), h("span", { id: "chatend" }))];
     },
+    together,
     people() {
       const nm = h("input", { value: S.me.name, maxlength: 40 }), al = h("input", { type: "checkbox", checked: S.me.alerts }), e1 = h("input", { type: "email", placeholder: "name@example.com", autocomplete: "off", required: true }), n1 = h("input", { placeholder: "Their name", maxlength: 40 });
       const link = location.origin + "/workhouse/";
       return [h("h1", {}, "People and settings"), h("div", { class: "two even" }, h("div", { class: "stack gap" }, sect("Who's in", null, S.members.map((m) => h("div", { class: "row nowrap person" }, face(m.email), h("div", { class: "grow" }, h("strong", {}, m.name), h("div", { class: "sm muted" }, m.email), h("div", { class: "sm muted" }, m.last_seen ? "Last here " + ago(m.last_seen) : "Has not opened it yet")), S.me.admin && m.email !== S.me.email && btn("Remove", guard(async () => { if (await sure(`Remove ${m.name}? Their work stays.`, "Remove")) { await api("members/remove", { email: m.email }); await sync(true); } }), "small bad")))),
         S.me.admin && h("form", { class: "box", onsubmit: act(async (e) => { e.preventDefault(); await api("members", { email: e1.value, name: n1.value }); toast("Added. Now send them the link."); }) }, h("h3", {}, "Let someone in"), field("Name", n1), field("Email they will sign in with", e1), h("div", { class: "row" }, h("button", { class: "btn hot" }, "Add them"), btn([icon("copy"), "Copy the link"], copy(link))), h("p", { class: "sm muted" }, "They open the link, type that email, and get a code. No password. They cannot see your clients."))),
         h("div", { class: "stack gap" }, h("form", { class: "box", onsubmit: act(async (e) => { e.preventDefault(); await api("me", { name: nm.value, alerts: al.checked }); toast("Saved"); }) }, h("h3", {}, "You"), field("Your name", nm), S.mail && h("label", { class: "row nowrap" }, al, h("span", {}, "Email me when the others add or say something (at most every 15 minutes)")), h("div", {}, h("button", { class: "btn hot" }, "Save"))),
-          claudeBox(), h("div", { class: "box" }, h("h3", {}, "Trash and backups"), h("p", { class: "sm muted" }, "Files are on the Synology in GenvydClients/_Workhouse. Scripts, notes and comments are copied there every night."), h("div", { class: "row" }, btn([icon("trash"), "Open the trash"], guard(trashBox), "small"), h("a", { class: "btn small", href: "/api/work/export", download: "" }, icon("down"), "Download all writing"), btn("Load a starter pack", starter, "small")))))];
+          h("div", { class: "box" }, h("h3", {}, "How much to show"), h("p", { class: "sm muted" }, "Simple shows one episode at a time. Full shows everything. Switch any time, nothing is lost."), seg("View", [["simple", "Simple"], ["full", "Full"]], simple() ? "simple" : "full", setView)), claudeBox(), h("details", { class: "box" }, h("summary", {}, "Make videos with your own Higgsfield"), h("div", { class: "stack" }, h("ol", { class: "steps2" },
+            h("li", {}, "In Claude, add one more custom connector with this address, and sign in to your own Higgsfield account. It needs a paid Higgsfield plan.", h("div", { class: "row nowrap addr" }, h("code", {}, "https://mcp.higgsfield.ai/mcp"), btn([icon("copy"), "Copy"], copy("https://mcp.higgsfield.ai/mcp"), "small"))),
+            h("li", {}, "Download our skills. In Claude, open ", h("strong", {}, "Customize"), ", then ", h("strong", {}, "Skills"), ", and add each file.", h("div", { class: "row" }, [["workhouse-videos", "How we work"], ["video-prompting", "Video prompts"], ["reference-sheets", "Character sheets"]].map(([f, t]) => h("a", { class: "btn small", href: `/api/work/kit/${f}.zip`, download: "" }, icon("down"), t)))),
+            h("li", {}, "Press \"I'll make this\" on a shot, then ask your Claude to make it.")), h("p", { class: "sm muted" }, "Your Claude reads our look guide from here, so your videos and everyone else's match. It uses your credits, and it should always tell you the cost first."))), h("div", { class: "box" }, h("h3", {}, "Trash and backups"), h("p", { class: "sm muted" }, "Files are on the Synology in GenvydClients/_Workhouse. Scripts, notes and comments are copied there every night."), h("div", { class: "row" }, btn([icon("trash"), "Open the trash"], guard(trashBox), "small"), h("a", { class: "btn small", href: "/api/work/export", download: "" }, icon("down"), "Download all writing"), btn("Load a starter pack", starter, "small")))))];
     },
   };
   /** Connect your own Claude account. The address and the list come from the server. */
@@ -1016,7 +1084,7 @@
   function frame(s, i, ids) {
     const f = doc(s.data.file), n = comments(s.id).length;
     return h("button", { type: "button", class: "frame", "data-shot": s.id, onclick: () => openShot(s.id, ids) },
-      h("span", { class: "pic" }, still(f) || h("span", { class: "todo" }, icon("file"), "Needs a picture"), i != null && h("b", {}, String(i + 1)), f && isVid(f) && h("i"), h("em", {}, `${s.data.secs || 0}s`)), h("span", { class: "what" }, s.data.what || "Describe this shot"), capOf(s) && h("q", {}, capOf(s)), h("span", { class: "sm muted meta" }, h("span", { class: "dot2 " + (DOT[s.data.status] || "") }, s.data.status || "To do"), n ? h("span", {}, icon("chat"), n) : null));
+      h("span", { class: "pic" }, still(f) || h("span", { class: "todo" }, icon("file"), "Needs a picture"), i != null && h("b", {}, String(i + 1)), f && isVid(f) && h("i"), h("em", {}, `${s.data.secs || 0}s`)), h("span", { class: "what" }, s.data.what || "Describe this shot"), capOf(s) && h("q", {}, capOf(s)), h("span", { class: "sm muted meta" }, h("span", { class: "dot2 " + (DOT[s.data.status] || "") }, makerOf(s) ? `${makerOf(s) === S.me.email ? "You are" : name(makerOf(s)) + " is"} making it` : s.data.status || "To do"), n ? h("span", {}, icon("chat"), n) : null));
   }
   /** The pictures you can drag onto the board. */
   function picTray(e, kit, strip) {
@@ -1075,7 +1143,7 @@
       const p = auto(s, "prompt", h("textarea", { class: "tall", "aria-label": "Prompt", value: s.data.prompt || "", rows: 4 }), note);
       return [h("div", { class: "head" }, h("div", { class: "row nowrap" }, nav.prev(), h("h2", {}, i < 0 ? "Set aside" : `Shot ${i + 1}`), i >= 0 && h("span", { class: "muted sm" }, `of ${order.length}`), nav.next()), h("div", { class: "row nowrap" }, note, ibtn("more", "More", (ev) => menu(ev, [i > 0 && ["back", "Move earlier", guard(async () => { await placeShot(s.episode_id, s.id, i - 1); again(); })], i >= 0 && i < order.length - 1 && ["next", "Move later", guard(async () => { await placeShot(s.episode_id, s.id, i + 1); again(); })], i >= 0 ? ["down", "Set aside", guard(async () => { await change([[s.id, { aside: true }]]); nav.dlg.close(); })] : ["plus", "Put back on the board", guard(async () => { await putShot(s.episode_id, s.id, null); again(); })], ["trash", "Remove shot", trashIt(s, () => nav.dlg.close()), "bad"]])), nav.close())),
         h("div", { class: "two even" }, h("div", { class: "stack" }, h("div", { class: "stage" }, f ? (isVid(f) ? h("video", { src: src(f), poster: thumb(f), controls: true, playsinline: true, preload: "metadata" }) : h("button", { type: "button", class: "plain", "aria-label": "Open the picture", onclick: () => openFile(f.id) }, pic(f, { loading: null }) || title(f))) : h("button", { type: "button", class: "plain todo", onclick: swap }, icon("file"), "Add a picture or clip")), f && h("div", {}, btn("Swap it", swap, "small")), seg("Status", Object.keys(DOT).map((x) => [x, x]), s.data.status || "To do", guard(async (v) => { s.data.status = v; await api("doc/" + s.id, { set: { status: v } }); })), ),
-          h("div", { class: "stack fields" }, field("What we see", auto(s, "what", h("textarea", { value: s.data.what || "", rows: 2 }), note)), shotLine(s, note, again), h("div", { class: "stack" }, h("div", { class: "row end" }, h("strong", {}, "Prompt"), btn([icon("copy"), "Copy"], copy(() => p.value), "small")), p), h("div", { css: { width: "120px" } }, field("Seconds", auto(s, "secs", h("input", { type: "number", min: 0, max: 600, inputmode: "numeric", value: s.data.secs ?? "" }), note)))), h("div", { class: "stack" }, h("h3", {}, "Talk"), talk(s.id)))];
+          h("div", { class: "stack fields" }, f && isVid(f) ? null : h("div", { class: "row" }, claimBtn(s, again)), field("What we see", auto(s, "what", h("textarea", { value: s.data.what || "", rows: 2 }), note)), shotLine(s, note, again), h("div", { class: "stack" }, h("div", { class: "row end" }, h("strong", {}, "Prompt"), btn([icon("copy"), "Copy"], copy(() => p.value), "small")), p), h("div", { css: { width: "120px" } }, field("Seconds", auto(s, "secs", h("input", { type: "number", min: 0, max: 600, inputmode: "numeric", value: s.data.secs ?? "" }), note)))), h("div", { class: "stack" }, h("h3", {}, "Talk"), talk(s.id)))];
     });
   }
 
@@ -1404,6 +1472,14 @@
     document.title = (notes ? `(${notes}) ` : "") + "The Workhouse";
     const item = (hash, ic, t, on, n) => h("a", { href: "#" + hash, "aria-current": on ? "page" : null }, ic, h("span", {}, t), n ? h("b", {}, String(n)) : null);
     const faces = () => S.members.filter((m) => m.last_seen).map((m) => { const on = S.now - m.last_seen < 45000, f = face(m.email, on ? "" : "away"); f.title = on ? `${m.name} is here` : `${m.name} was here ${ago(m.last_seen)}`; return f; });
+    document.body.classList.toggle("simple", simple());
+    if (simple()) {
+      const k = JSON.stringify(["simple", r.key, fresh, notes, S.members.map((m) => [m.email, m.name, S.now - m.last_seen < 45000])]); if (head.k === k) return; head.k = k;
+      const mineOn = r.key === "home" || !!TABS3[r.key];
+      $("#side").replaceChildren(); $("#tabs").replaceChildren();
+      $("#bar").replaceChildren(h("a", { class: "logo", href: "#home", "aria-label": "The Workhouse" }, h("img", { src: "/workhouse/icon.svg", alt: "", width: 34, height: 34 }), h("span", {}, "The Workhouse")), h("nav", { "aria-label": "Main" }, item("home", icon("episode"), "My episode", mineOn, notes), item("together", icon("chat"), "Together", r.key === "together" || r.key === "chat", fresh)), h("button", { type: "button", class: "full", onclick: () => setView("full") }, "Full view"), h("a", { class: "here", href: "#people", "aria-label": "People and settings" }, faces()));
+      return;
+    }
     const inShow = r.key === "shows" || r.key === "show" || r.key === "episode" || r.key === "character" || r.key === "file";
     const k = JSON.stringify([r, here, fresh, todo, news, by("show").map((s) => [s.id, title(s), s.data.cover]), S.members.map((m) => [m.email, m.name, S.now - m.last_seen < 45000])]);
     if (head.k === k) return; head.k = k;
@@ -1411,7 +1487,7 @@
       h("button", { type: "button", class: "newbtn", onclick: () => upload(ctx()) }, icon("up"), "Upload"), h("button", { type: "button", class: "newbtn soft", onclick: addMenu }, icon("plus"), "Add something else"), h("button", { type: "button", class: "searchbtn", onclick: finder }, icon("search"), "Search", h("kbd", {}, "/")),
       h("nav", { "aria-label": "Main" }, item("home", icon("home"), "Home", r.key === "home", news), item("chat", icon("chat"), "Chat", r.key === "chat", fresh), item("todo", icon("todo"), "To-dos", r.key === "todo", todo),
         h("p", {}, "Shows"), by("show").map((s) => item("show-" + s.id, h("span", { class: "chip" }, pic(doc(s.data.cover)) || blank(s.id, "shows")), title(s), here === s.id)), item("show-all/episodes", icon("shows"), "All shows", r.id === "all"), h("button", { type: "button", onclick: () => add("show") }, icon("plus"), h("span", {}, "New show"))),
-      h("a", { class: "me", href: "#people", "aria-current": r.key === "people" ? "page" : null }, h("span", { class: "here" }, faces()), h("span", {}, "People and settings")));
+      h("button", { type: "button", class: "me", onclick: () => setView("simple") }, icon("star"), h("span", {}, "Simple view")), h("a", { class: "me", href: "#people", "aria-current": r.key === "people" ? "page" : null }, h("span", { class: "here" }, faces()), h("span", {}, "People and settings")));
     $("#bar").replaceChildren(h("a", { class: "logo", href: "#home" }, h("img", { src: "/workhouse/icon.svg", alt: "", width: 34, height: 34 }), "The Workhouse"), ibtn("search", "Search", finder), h("a", { class: "here", href: "#people", "aria-label": "People and settings" }, faces()));
     $("#tabs").replaceChildren(item("home", icon("home"), "Home", r.key === "home", news), item("shows", icon("shows"), "Shows", inShow), h("button", { type: "button", "aria-label": "Add", onclick: addMenu }, icon("plus")), item("chat", icon("chat"), "Chat", r.key === "chat", fresh), item("todo", icon("todo"), "To-dos", r.key === "todo", todo));
   }
@@ -1424,7 +1500,8 @@
     if (reading && hash !== lastHash) reading();
     if (lastHash && lastHash.split("/")[0] !== hash.split("/")[0]) undo.length = 0;
     let out;
-    if (r.key === "file") { const f = doc(r.id); out = showPage(doc(f?.show_id), "files"); if (hash !== lastHash) setTimeout(() => openFile(r.id), 0); }
+    if (simple()) out = simplePage(r);
+    else if (r.key === "file") { const f = doc(r.id); out = showPage(doc(f?.show_id), "files"); if (hash !== lastHash) setTimeout(() => openFile(r.id), 0); }
     else if (r.key === "show") out = r.id === "all" ? showPage(null, r.tab) : doc(r.id)?.kind === "show" ? showPage(doc(r.id), r.tab) : null;
     else if (r.id) { const d = doc(r.id); out = d?.kind === r.key ? { episode: episodePage, character: characterPage }[r.key]?.(d, r.tab) : null; }
     else out = (pages[r.key] || pages.home)();

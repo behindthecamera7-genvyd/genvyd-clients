@@ -13,7 +13,7 @@ Client review portal for Genvyd. Separate from the marketing site (`genvyd-websi
   token, so only the Worker can read it. The Worker proxies media with Range support.
 - `public/`: plain HTML, CSS, JS. No build step. Hash routing.
 - `migrations/`: D1 schema. `npm run deploy` applies migrations then deploys.
-  0002 campaigns, 0003 item_tags, 0004 notify_state, 0005 files/views/email_alerts, 0006 members.welcomed_at, 0007 hidden, 0008 copy_items/copy_campaigns, 0009 rebuilds item_status to allow the 'rejected' (No) status, 0010 copy_items.ad_path/source + copy_imports, 0011 file_ids/file_renames + comments.parent_id, 0012 copy_items.card, 0013 campaign_summaries + campaign_events (append only), 0014 campaign_summaries.covered, 0015 results_views, 0016 invoices + portal_settings, 0017 invoices.stripe_* + stripe_state, 0018 files.held/released_at/released_by, 0019, 0020 and 0021 Workhouse. All keep existing data.
+  0002 campaigns, 0003 item_tags, 0004 notify_state, 0005 files/views/email_alerts, 0006 members.welcomed_at, 0007 hidden, 0008 copy_items/copy_campaigns, 0009 rebuilds item_status to allow the 'rejected' (No) status, 0010 copy_items.ad_path/source + copy_imports, 0011 file_ids/file_renames + comments.parent_id, 0012 copy_items.card, 0013 campaign_summaries + campaign_events (append only), 0014 campaign_summaries.covered, 0015 results_views, 0016 invoices + portal_settings, 0017 invoices.stripe_* + stripe_state, 0018 files.held/released_at/released_by, 0019 to 0022 Workhouse. All keep existing data.
 
 ## Roles
 
@@ -495,6 +495,15 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   notes between two people, and add work in the person's name ("with Claude" in the log); there is no delete tool, and replacing a script
   moves old lines to the trash. Turn it all off by emptying `CONNECT_HOST`. Tests on this computer need a config without `routes`, or
   wrangler reports every request as clients.genvyd.com.
+- Simple view (`simple()`, `simplePage()`, `simpleEpisode()`; migration 0022 `work_members.view` and `focus`): one episode in three steps
+  (Write it, See it, Make it) plus Together (who is on what, ideas, chat). New people start simple, admin starts full; `setView()` switches, and
+  every old link still opens. `focusOf(email)` is what someone picked (`POST me/focus`) or their unfinished episode that changed last. The full
+  Home shows the same "Who's on what" cards. `askClaude()` opens claude.ai with the request typed in; the answer comes back through the connector.
+  (Signing in with a Claude plan inside this site is not allowed by Anthropic, so there is no built-in Claude chat.)
+- No doubles: `POST doc/:id/claim` {on} marks a shot "I'm making this" (`data.maker`, `makerAt`, server only) in one conditional UPDATE, 409 if
+  someone else has it, and runs out after two days (`CLAIM_FOR`). The connector has `claim_shot`, `save_from_higgsfield` (copies a result link
+  with its prompt onto the shot) and refuses a second episode with the same name unless `anyway`. `look_guide` reads `_Workhouse/Kit/look.md`, the
+  shared look, settings and prices. Skills to share are zips in the same folder (`KIT_SKILLS`). None of these files go in this repo.
 - Comments can be edited by their author (`comment/:id/edit`, `edited_at`, migration 0020).
 - `work_rev` goes up on every change; open pages poll `state?rev=` every 12 seconds.
 - This repo is public: never commit scripts, characters, pictures or people's emails here. Content is loaded
