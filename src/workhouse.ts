@@ -185,7 +185,10 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
   }
   if (seg[0] === "drop" && GET) return dropList(env);
   if (seg[0] === "export" && GET) {
-    const r = json(await exportAll(env));
+    const all = await exportAll(env);
+    // Notes are between two people, so a download only holds your own.
+    all.tables.work_docs = (all.tables.work_docs as Doc[]).filter((d) => d.kind !== "note" || d.created_by === email || (JSON.parse(d.data) as Data).to === email);
+    const r = json(all);
     r.headers.set("content-disposition", `attachment; filename="workhouse-${new Date().toISOString().slice(0, 10)}.json"`);
     return r;
   }
@@ -277,6 +280,7 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
   if (seg[0] === "doc" && seg[1]) {
     const act = seg[2] || "save";
     const d = await getDoc(env, str(seg[1], 48), act === "restore");
+    if (d.kind === "note") throw new Fail(404, "Not found."); // notes only change through /note
     if (act === "save") return save(env, email, d, b);
     if (act === "trash" || act === "restore") {
       if (d.deleted === 2) throw new Fail(404, "Not found.");
@@ -306,6 +310,17 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
     }
   }
 
+  if (seg[0] === "note") {
+    if (seg[1]) {
+      const d = await getDoc(env, str(seg[1], 48));
+      const data = JSON.parse(d.data) as Data;
+      if (d.kind !== "note" || data.to !== email || seg[2] !== "seen") throw new Fail(404, "Not found.");
+      if (!data.seen) await env.DB.batch([env.DB.prepare("UPDATE work_docs SET data = json_set(data, '$.seen', ?), updated_at = ? WHERE id = ?").bind(now(), now(), d.id), bump(env)]);
+      return json({ ok: true });
+    }
+    return sendNote(env, me, b);
+  }
+
   if (seg[0] === "comment" && !seg[1]) {
     const text = str(b.body, 5000);
     if (!text) throw new Fail(400, "Write something first.");
@@ -313,6 +328,7 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
     let docId = "chat";
     if (b.doc_id !== "chat") {
       const d = await getDoc(env, str(b.doc_id, 48));
+      if (d.kind === "note") throw new Fail(404, "Not found.");
       docId = d.id;
       where = `"${titleOf(JSON.parse(d.data))}"`;
     }
@@ -391,7 +407,40 @@ async function state(env: WorkEnv, url: URL, me: Member, admin: boolean): Promis
     env.DB.prepare("SELECT * FROM work_votes"),
     env.DB.prepare("SELECT * FROM work_log ORDER BY id DESC LIMIT 60"),
   ]);
-  return json({ ...base, docs: (docs.results as Doc[]).map(view), comments: comments.results, votes: votes.results, log: logs.results });
+  return json({ ...base, docs: (docs.results as Doc[]).map(view).filter((d) => d.kind !== "note" || d.created_by === me.email || d.data.to === me.email), comments: comments.results, votes: votes.results, log: logs.results });
+}
+
+/** "Check this out": a note to one person, with the thing it is about. It waits at the top of their Workhouse until they open it. */
+async function sendNote(env: WorkEnv, me: Member, b: Data): Promise<Response> {
+  const text = str(b.text, 2000);
+  if (!text) throw new Fail(400, "Write something first.");
+  const who = str(b.to, 200).toLowerCase();
+  const to = await env.DB.prepare("SELECT email, name FROM work_members WHERE email = ?").bind(who).first<{ email: string; name: string }>();
+  if (!to || to.email === me.email) throw new Fail(400, "Pick who it is for.");
+  const about = b.about ? await getDoc(env, str(b.about, 48)) : null;
+  if (about?.kind === "note") throw new Fail(400, "Pick something else to attach.");
+  const id = newId();
+  await env.DB.batch([insert(env, me.email, { id, kind: "note", show_id: null, episode_id: null, deleted: 0, data: { to: to.email, text, about: about?.id ?? "", seen: 0 } }), bump(env)]);
+  let mailed = false;
+  if (b.mail === true && env.CLIENT_NOTIFY_FROM && env.RESEND_API_KEY) {
+    const what = about ? titleOf(JSON.parse(about.data)) : "";
+    const url = `${env.PORTAL_URL || ""}/workhouse/`;
+    try {
+      const res = await fetch(env.RESEND_API_URL || "https://api.resend.com/emails", {
+        method: "POST",
+        headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          from: env.CLIENT_NOTIFY_FROM, to: [to.email], reply_to: me.email,
+          subject: `${me.name} sent you ${what ? `"${what}"` : "a note"} in the Workhouse`.replace(/\s+/g, " ").slice(0, 120),
+          html: `<div style="font:16px/1.5 sans-serif;max-width:560px"><p><b>${esc(me.name)}</b> says:</p><p style="font-size:19px;white-space:pre-wrap">${esc(text)}</p>${what ? `<p>About: <b>${esc(what)}</b></p>` : ""}<p><a href="${esc(url)}">Open the Workhouse</a>. It is waiting at the top of the page.</p></div>`,
+          text: `${me.name} says:\n\n${text}\n\n${what ? `About: ${what}\n\n` : ""}Open the Workhouse: ${url}`,
+        }),
+      });
+      mailed = res.ok;
+      if (!res.ok) console.error("workhouse note", res.status);
+    } catch (e) { console.error("workhouse note", e); }
+  }
+  return json({ ok: true, id, mailed });
 }
 
 /** "worked on" shows once an hour per person and episode, however many lines they write. */

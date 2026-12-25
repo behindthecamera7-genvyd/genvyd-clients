@@ -254,3 +254,12 @@ dialog.menu{max-height:min(70vh,560px);overflow-y:auto}.edit textarea{min-height
 @media(max-width:520px){.upline{grid-template-columns:1fr}}
 .uprow label.check,.uprow .check{display:flex;flex-direction:row;gap:9px;align-items:center;font-weight:600;font-size:14px}.uprow .check input{width:20px;height:20px;min-height:0;flex:none}
 @media(max-width:799px){.upbtn{order:-1;width:100%}.row:has(>.upbtn){flex-wrap:wrap;width:100%}}
+
+/* Notes to each other */
+.foryou{display:grid;gap:14px;background:var(--sun);color:var(--purple);border-radius:26px;padding:20px}
+.notecard{display:flex;flex-wrap:wrap;gap:18px;align-items:center;background:#ffffff59;border-radius:19px;padding:14px}.notecard>.stack{flex:1 1 260px;gap:9px}
+.notecard .pic{position:relative;flex:0 1 270px;aspect-ratio:16/9;border:0;border-radius:14px;overflow:hidden;background:#1f123522;color:inherit;display:grid;place-items:center;padding:0}.notecard .pic img{width:100%;height:100%;object-fit:cover}.notecard .pic>svg{width:44px;height:44px}
+.notecard .say{font:700 21px/1.35 var(--head);white-space:pre-wrap;overflow-wrap:anywhere}.notecard .btn{background:#ffffffb8;color:var(--purple)}.notecard .btn.hot{background:var(--purple);color:#fff}
+.notebar{display:flex;gap:12px;align-items:center;background:var(--sun);color:var(--purple);border-radius:16px;padding:9px 12px}.notebar .grow{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.notebar .btn{background:var(--purple);color:#fff;flex:none}
+.notething{display:flex;gap:12px;align-items:center;background:var(--fill);border-radius:14px;padding:10px}.notething>span:last-child{display:grid;line-height:1.35}.seen{color:light-dark(#157a4b,#5fe0a1);font-weight:700}
+@media(max-width:560px){.notecard .pic{flex-basis:100%}.foryou{padding:14px}}

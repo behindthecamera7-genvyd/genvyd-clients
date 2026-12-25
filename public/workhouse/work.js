@@ -185,6 +185,7 @@
   const ICONS = {
     home: '<path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
     shows: '<rect x="3" y="7" width="18" height="13" rx="3"/><path d="M8 3l4 4 4-4"/>',
+    send: '<path d="M21 3 10 14M21 3l-7 18-4-7-7-4z"/>',
     chat: '<path d="M21 12a8 8 0 0 1-8 8H4l2-3.500A8 8 0 1 1 21 12z"/>',
     todo: '<path d="M9 6h12M9 12h12M9 18h12M3 6l1.500 1.500L7 5M3 12l1.500 1.500L7 11M3 18l1.500 1.500L7 17"/>',
     plus: '<path d="M12 5v14M5 12h14"/>', search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
@@ -325,8 +326,48 @@
     const d = modal(into ? `Add to ${title(into)}` : "Add something", [h("div", { class: "addgrid" }, [
       ["file", "Upload files", "Videos, pictures, songs", () => upload(c)], ["draw", "Drawing", "Sketch it right here", () => sketch(c)], ["idea", "Idea", "One line is plenty", () => add("idea")],
       ["episode", "Episode", "Script, shots and files", () => add("episode")], ["character", "Character", "Look, voice and habits", () => add("character")], ["prompt", "Prompt", "Save one that worked", () => add("prompt")],
-      ["todo", "To-do", "For you or the crew", () => add("task")], ["shows", "Show", "Start a whole new one", () => add("show")],
+      ["todo", "To-do", "For you or the crew", () => add("task")], ["send", "Note to someone", "Waits for them up top", () => tell(into?.kind === "show" ? null : into)], ["shows", "Show", "Start a whole new one", () => add("show")],
     ].map(item))], { light: true });
+  }
+
+  // ---- notes to each other --------------------------------------------------
+  const others = () => S.members.filter((m) => m.email !== S.me.email);
+  const waiting = () => by("note").filter((n) => n.data.to === S.me.email && !n.data.seen).sort((a, b) => b.created_at - a.created_at);
+  const kindName = (d) => ({ show: "Show", episode: "Episode", character: "Character", idea: "Idea", prompt: "Prompt", shot: "Shot", task: "To-do", line: "Script line" })[d.kind] || TYPES[fkind(d)] || "File";
+  const notePic = (d) => (d.kind === "episode" ? epCover(d) : pic(d.kind === "file" ? d : doc(d.data.cover || d.data.file))) || icon({ episode: "episode", character: "character", idea: "idea", show: "shows" }[d.kind] || "file");
+  /** "Check this out": send one person a note about what is on screen. */
+  function tell(d, who, was) {
+    if (!others().length) return toast("Let someone in first, under People and settings.");
+    const text = h("textarea", { rows: 3, maxlength: 2000, value: was ? "" : d ? "Check this out!" : "", placeholder: "Check this out!", "aria-label": "Your note" });
+    const to = others().length > 1 ? pick("Who is it for?", others().map((m) => [m.email, m.name]), who || others()[0].email) : null, them = () => (to ? to.value : others()[0].email);
+    const mail = S.mail && h("input", { type: "checkbox", checked: !was }), nm = h("span", {});
+    const words = () => { nm.textContent = `Also email ${name(them())} so they know to look`; }; words(); if (to) to.onchange = words;
+    const send = h("button", { class: "btn hot" }, icon("send"), "Send");
+    const dlg = modal(was ? `Reply to ${name(who)}` : `Send ${to ? "a note" : name(them()) + " a note"}`, h("form", { class: "stack", onsubmit: guard(async (e) => {
+      e.preventDefault(); if (!text.value.trim()) return toast("Write something first."); send.disabled = true;
+      try {
+        const r = await api("note", { to: them(), text: text.value, about: d?.id || "", mail: !!(mail && mail.checked) });
+        if (was) await api(`note/${was}/seen`, {});
+        dlg.close(); toast(mail && mail.checked && !r.mailed ? `It is waiting for ${name(them())}, but the email did not go out.` : `Sent. It is waiting for ${name(them())} at the top of the page.`); await sync(true);
+      } finally { send.disabled = false; }
+    }) }, d && h("div", { class: "notething" }, h("span", { class: "mini" }, notePic(d)), h("span", {}, h("strong", {}, title(d)), h("span", { class: "sm muted" }, kindName(d)))), to && field("Who is it for?", to), text, mail && h("label", { class: "row nowrap" }, mail, nm), send), { light: true });
+    text.focus(); text.select();
+  }
+  const gotIt = (n) => quick(() => { const x = doc(n.id); if (x) x.data.seen = Date.now(); }, `note/${n.id}/seen`, {});
+  /** Notes waiting for me. Big on Home, one line everywhere else, until they are opened. */
+  function noteBar(home) {
+    const list = waiting();
+    if (!list.length) return null;
+    const open = (n) => { const d = doc(n.data.about); gotIt(n); if (d) openAny(d); };
+    if (!home) { const n = list[0], d = doc(n.data.about); return h("div", { class: "notebar", role: "status" }, face(n.created_by), h("span", { class: "grow" }, h("strong", {}, name(n.created_by)), " ", n.data.text), h("button", { type: "button", class: "btn small hot", onclick: () => (d && list.length === 1 ? open(n) : go("home")) }, list.length > 1 ? `See ${list.length} notes` : d ? "Open it" : "Read it")); }
+    return h("section", { class: "foryou", "aria-label": "Notes for you" }, h("h2", {}, list.length > 1 ? `${list.length} notes for you` : `${name(list[0].created_by)} sent you something`), list.map((n) => { const d = doc(n.data.about); return h("article", { class: "notecard" }, d && h("button", { type: "button", class: "pic", "aria-label": `Open ${title(d)}`, onclick: () => open(n) }, notePic(d), d.kind === "file" && isVid(d) ? h("i", {}) : null),
+      h("div", { class: "stack" }, h("p", { class: "sm" }, h("strong", {}, name(n.created_by)), " " + ago(n.created_at)), h("p", { class: "say" }, n.data.text), d ? h("p", { class: "sm" }, `${kindName(d)}: `, h("strong", {}, title(d))) : n.data.about ? h("p", { class: "sm" }, "What this was about is in the trash now.") : null,
+        h("div", { class: "row" }, d && btn("Open it", () => open(n), "hot"), S.members.some((m) => m.email === n.created_by) && btn("Reply", () => tell(d, n.created_by, n.id)), btn("Got it", () => gotIt(n))))); }));
+  }
+  /** Older notes both ways, with whether they were seen. */
+  function noteLog() {
+    const list = by("note").filter((n) => n.created_by === S.me.email || n.data.seen).sort((a, b) => b.created_at - a.created_at).slice(0, 12);
+    return sect("Notes", others().length ? h("button", { type: "button", class: "link", onclick: () => tell(null) }, "Write one") : null, h("div", { class: "news" }, list.map((n) => { const mine = n.created_by === S.me.email, d = doc(n.data.about); return h(d ? "button" : "div", d ? { type: "button", onclick: () => openAny(d) } : {}, face(n.created_by), h("span", {}, h("strong", {}, mine ? `You to ${name(n.data.to)}` : name(n.created_by)), " " + n.data.text, d ? h("span", { class: "sm muted" }, ` (${title(d)})`) : null, h("span", { class: "sm " + (mine && n.data.seen ? "seen" : "muted") }, mine ? (n.data.seen ? ` Seen ${ago(n.data.seen)}` : " Not seen yet") : " " + ago(n.created_at)))); }), !list.length && h("p", { class: "muted sm" }, "Press the paper plane on any episode, picture or video to send it to someone.")));
   }
 
   // ---- search everything ----------------------------------------------------
@@ -622,7 +663,7 @@
         st.list.length > 1 && ["close", "Take it out of these versions", guard(async () => { await api("doc/" + f.id, { set: { stack: "", ver: null, solo: true } }); await again2(); toast("It stands on its own now"); })]];
       const prompt = quiet(f, "prompt", note, { placeholder: "Paste the prompt that made it" }, true);
       return [h("div", { class: "stage" }, media, nav.close(), h("div", { class: "arrows" }, nav.prev(), nav.next())),
-        h("div", { class: "side" }, h("div", { class: "row end nowrap" }, h("span", { class: "sm muted" }, nav.where()), h("div", { class: "row nowrap" }, heart(f), h("a", { class: "ibtn", href: src(f) + "?download=1", download: "", "aria-label": "Download", title: "Download" }, icon("down")), ibtn("more", "More", (e) => menu(e, [isImg(f) && ["draw", "Draw on top", () => sketch({}, f)], cover(doc(f.episode_id), "Use as episode cover"), cover(doc(f.data.character), "Use as character picture"), cover(doc(f.show_id), "Use as show cover"), ...versionMenu, ["trash", "Move to trash", trashIt(f, () => again()), "bad"]])), nav.close())),
+        h("div", { class: "side" }, h("div", { class: "row end nowrap" }, h("span", { class: "sm muted" }, nav.where()), h("div", { class: "row nowrap" }, ibtn("send", "Send this to someone", () => tell(f)), heart(f), h("a", { class: "ibtn", href: src(f) + "?download=1", download: "", "aria-label": "Download", title: "Download" }, icon("down")), ibtn("more", "More", (e) => menu(e, [isImg(f) && ["draw", "Draw on top", () => sketch({}, f)], cover(doc(f.episode_id), "Use as episode cover"), cover(doc(f.data.character), "Use as character picture"), cover(doc(f.show_id), "Use as show cover"), ...versionMenu, ["trash", "Move to trash", trashIt(f, () => again()), "bad"]])), nav.close())),
           h("div", {}, quiet(f, f.data.title ? "title" : "name", note, { class: "quiet big", "aria-label": "Name" }), h("p", { class: "sm muted" }, `${TYPES[f.data.type] || "File"} from ${name(f.created_by)}, ${ago(f.created_at)}, ${size(f.data.size)} `, note)), versions,
           talk(f.id, isVid(f) || isAud(f) ? player : null),
           h("details", { open: !!f.data.prompt }, h("summary", {}, "Prompt"), h("div", { class: "stack" }, prompt, btn([icon("copy"), "Copy prompt"], copy(() => prompt.value), "small"))),
@@ -732,7 +773,7 @@
       const hero = e && (() => { const [msg, tab, label] = nextStep(e); return h("section", { class: "hero" }, h("a", { class: "pic", href: `#episode-${e.id}`, "aria-label": title(e) }, epCover(e)), h("div", { class: "stack" }, h("p", { class: "muted" }, "Pick up where you left off"), h("h2", {}, title(e)), h("div", { class: "row" }, showTag(e.show_id), steps(e), h("span", { class: "sm muted" }, STAGES[stageNo(e)])), h("p", {}, msg), h("div", { class: "row" }, h("a", { class: "btn hot", href: `#episode-${e.id}/${tab}` }, label), eps[1] && h("a", { class: "btn", href: "#show-all/episodes" }, `See all ${eps.length} in the works`)))); })();
       return [h("h1", {}, `Hey ${S.me.name}`), hero, h("div", { class: "two homecols" }, h("div", { class: "stack gap" }, sect("Shows", null, h("div", { class: "cards trio" }, shows.map(showCard))), done.length ? sect("Watch", null, grid(done)) : null),
         h("div", { class: "stack gap" }, sect("Your to-dos", h("a", { href: "#todo" }, "See all"), h("div", {}, taskAdd(), mine.slice(0, 5).map(taskRow), !mine.length && h("p", { class: "muted sm pad8" }, "Nothing waiting on you."))),
-          sect("What's new", null, h("div", { class: "news" }, S.log.slice(0, 8).map((l) => newsRow(l, l.id > newsFrom && l.email !== S.me.email)), !S.log.length && h("p", { class: "muted sm" }, "Everything you all do shows up here.")))))];
+          noteLog(), sect("What's new", null, h("div", { class: "news" }, S.log.slice(0, 8).map((l) => newsRow(l, l.id > newsFrom && l.email !== S.me.email)), !S.log.length && h("p", { class: "muted sm" }, "Everything you all do shows up here.")))))];
     },
     shows: () => [h("h1", {}, "Shows"), h("div", { class: "cards" }, by("show").map(showCard), newShow()), h("div", {}, h("a", { class: "btn", href: "#show-all/episodes" }, "See everything from all shows"))],
     todo() {
@@ -824,7 +865,7 @@
       talk: side,
     }[tab]();
     const at = stageNo(e);
-    return [h("div", { class: "top" }, crumb(showHash(e.show_id, "episodes"), doc(e.show_id) ? title(doc(e.show_id)) : "All shows"), h("div", { class: "row nowrap" }, h("div", { class: "grow" }, quiet(e, "title", note, { class: "quiet h1", "aria-label": "Episode title" })), note, heart(e), ibtn("more", "More", (ev) => menu(ev, [["copy", "Copy it all for Claude", copy(() => brief(doc(e.id) || e))], ["file", "Change the cover", () => chooseFile("Pick a cover", async (id) => { await api("doc/" + e.id, { set: { cover: id } }); await sync(true); }, { ...kit, type: "concept" })], ["clock", e.data.date ? `Out ${dateText(e.data.date)}` : "Set the kind, show or release date", () => detailsBox(e)], ["trash", "Move to trash", trashIt(e, () => go(showHash(e.show_id, "episodes"))), "bad"]]))),
+    return [h("div", { class: "top" }, crumb(showHash(e.show_id, "episodes"), doc(e.show_id) ? title(doc(e.show_id)) : "All shows"), h("div", { class: "row nowrap" }, h("div", { class: "grow" }, quiet(e, "title", note, { class: "quiet h1", "aria-label": "Episode title" })), note, ibtn("send", "Send this to someone", () => tell(doc(e.id) || e)), heart(e), ibtn("more", "More", (ev) => menu(ev, [["copy", "Copy it all for Claude", copy(() => brief(doc(e.id) || e))], ["file", "Change the cover", () => chooseFile("Pick a cover", async (id) => { await api("doc/" + e.id, { set: { cover: id } }); await sync(true); }, { ...kit, type: "concept" })], ["clock", e.data.date ? `Out ${dateText(e.data.date)}` : "Set the kind, show or release date", () => detailsBox(e)], ["trash", "Move to trash", trashIt(e, () => go(showHash(e.show_id, "episodes"))), "bad"]]))),
       h("div", { class: "stages", role: "group", "aria-label": "Stage" }, STAGES.map((st, i) => h("button", { type: "button", class: i < at ? "past" : "", "aria-pressed": String(i === at), title: `Move to ${st}`, onclick: () => setField(e, "stage", st) }, st))), tabs("episode-" + e.id, items, tab)),
       tab === "shots" ? boardDrag(h("div", { class: isWide() ? "withside" : "" }, h("div", { class: "stack gap" }, body), isWide() && h("aside", { class: "rail", "data-ykeep": "rail" }, tab === "shots" ? rail() : side())), e) : h("div", { class: isWide() ? "withside" : "" }, h("div", { class: "stack gap" }, body), isWide() && h("aside", { class: "rail", "data-ykeep": "rail" }, tab === "shots" ? rail() : side()))];
   }
@@ -833,7 +874,7 @@
   function playerFor(f) {
     const st = stackOf(f), on = st.list.find((x) => x.id === watching.get(f.id)) || f, fig = h("figure", { class: "player" });
     const swap = (id) => { watching.set(f.id, id); fig.replaceWith(playerFor(f)); };
-    fig.append(h("video", { src: src(on), controls: true, playsinline: true, preload: "metadata", poster: thumb(on) }), h("figcaption", { class: "stack" }, h("div", { class: "row end" }, h("strong", { class: "grow" }, title(on)), h("div", { class: "row" }, heart(on), btn([icon("chat"), comments(on.id).length ? `Comments ${comments(on.id).length}` : "Comment on it"], () => openFile(on.id), "small"), btn([icon("plus"), "New version"], () => newVersion(on, () => watching.delete(f.id)), "small"))),
+    fig.append(h("video", { src: src(on), controls: true, playsinline: true, preload: "metadata", poster: thumb(on) }), h("figcaption", { class: "stack" }, h("div", { class: "row end" }, h("strong", { class: "grow" }, title(on)), h("div", { class: "row" }, heart(on), btn([icon("send"), "Send"], () => tell(on), "small"), btn([icon("chat"), comments(on.id).length ? `Comments ${comments(on.id).length}` : "Comment on it"], () => openFile(on.id), "small"), btn([icon("plus"), "New version"], () => newVersion(on, () => watching.delete(f.id)), "small"))),
       st.list.length > 1 && h("div", { class: "row" }, seg("Version", st.list.map((x) => [x.id, `v${st.no(x)}`]).reverse(), on.id, swap), h("span", { class: "sm muted" }, on === st.last ? `Newest, added ${ago(on.created_at)}` : `Older version, added ${ago(on.created_at)}`))));
     return fig;
   }
@@ -996,7 +1037,7 @@
     const p = quiet(c, "prompt", note, { placeholder: "Describe the look the way you would type it into the image tool", "aria-label": "Look, as a prompt" }, true);
     const line = (label, el, more) => h("div", { class: "line" }, h("div", { class: "row end" }, h("strong", {}, label), more), el);
     const back = showHash(c.show_id, "characters");
-    return [h("div", { class: "top" }, crumb(back, doc(c.show_id) ? title(doc(c.show_id)) + " characters" : "All characters"), h("div", { class: "row nowrap" }, h("div", { class: "grow" }, quiet(c, "name", note, { class: "quiet h1", "aria-label": "Name" })), note, heart(c), ibtn("more", "More", (e) => menu(e, [["file", "Change the main picture", () => chooseFile("Pick a picture", async (id) => { await api("doc/" + c.id, { set: { cover: id } }); await sync(true); }, kit)], ["shows", "Move to another show", () => { const s = showPick(c.show_id || ""); s.onchange = guard(() => api("doc/" + c.id, { show_id: s.value || null })); modal("Which show?", field("Show", s)); }], ["trash", "Move to trash", trashIt(c, () => go(back)), "bad"]])))),
+    return [h("div", { class: "top" }, crumb(back, doc(c.show_id) ? title(doc(c.show_id)) + " characters" : "All characters"), h("div", { class: "row nowrap" }, h("div", { class: "grow" }, quiet(c, "name", note, { class: "quiet h1", "aria-label": "Name" })), note, ibtn("send", "Send this to someone", () => tell(doc(c.id) || c)), heart(c), ibtn("more", "More", (e) => menu(e, [["file", "Change the main picture", () => chooseFile("Pick a picture", async (id) => { await api("doc/" + c.id, { set: { cover: id } }); await sync(true); }, kit)], ["shows", "Move to another show", () => { const s = showPick(c.show_id || ""); s.onchange = guard(() => api("doc/" + c.id, { show_id: s.value || null })); modal("Which show?", field("Show", s)); }], ["trash", "Move to trash", trashIt(c, () => go(back)), "bad"]])))),
       h("div", { class: "two flip" }, h("div", { class: "stack" }, cov ? h("button", { type: "button", class: "portrait", "aria-label": "Open the picture", onclick: () => openFile(cov.id, pics.map((f) => f.id)) }, pic(cov, { loading: null })) : h("span", { class: "portrait" }, blank(c.show_id, "character"))),
         h("div", { class: "stack gap fields" }, h("div", { class: "lines" }, line("Who they are", quiet(c, "role", note, { placeholder: "The grump, the hero...", "aria-label": "Who they are" })), line("Personality, habits, running jokes", quiet(c, "about", note, { placeholder: "What are they like?", "aria-label": "Personality" }, true)), line("How they sound", quiet(c, "voice", note, { placeholder: "High and bouncy, slow and sleepy...", "aria-label": "How they sound" })), line("Look, as a prompt", p, h("div", { class: "row" }, btn([icon("clock"), "Older"], older(c, "prompt", () => p), "small"), btn([icon("copy"), "Copy"], copy(() => p.value), "small hot")))),
           sect("Pictures", h("div", { class: "row" }, btn([icon("draw"), "Draw"], () => sketch(kit), "small"), btn([icon("plus"), "Add"], () => upload(kit), "small hot")), grid(pics, h("p", { class: "muted" }, "Sheets, sketches and test clips go here.")))), sect("Talk", null, talk(c.id)))];
@@ -1308,7 +1349,8 @@
 
   // ---- frame --------------------------------------------------------------
   function head() {
-    const r = route(), d = doc(r.id), here = d?.kind === "show" ? d.id : d?.show_id, seen = Number(ls.get("chat") || 0), fresh = r.key === "chat" ? 0 : comments("chat").filter((c) => c.id > seen && c.email !== S.me.email).length, todo = by("task").filter((t) => !t.data.done && (!t.data.who || t.data.who === S.me.email)).length, news = r.key === "home" ? 0 : S.log.filter((l) => l.id > Number(ls.get("news") || 0) && l.email !== S.me.email).length;
+    const r = route(), d = doc(r.id), here = d?.kind === "show" ? d.id : d?.show_id, seen = Number(ls.get("chat") || 0), fresh = r.key === "chat" ? 0 : comments("chat").filter((c) => c.id > seen && c.email !== S.me.email).length, todo = by("task").filter((t) => !t.data.done && (!t.data.who || t.data.who === S.me.email)).length, notes = waiting().length, news = notes || (r.key === "home" ? 0 : S.log.filter((l) => l.id > Number(ls.get("news") || 0) && l.email !== S.me.email).length);
+    document.title = (notes ? `(${notes}) ` : "") + "The Workhouse";
     const item = (hash, ic, t, on, n) => h("a", { href: "#" + hash, "aria-current": on ? "page" : null }, ic, h("span", {}, t), n ? h("b", {}, String(n)) : null);
     const faces = () => S.members.filter((m) => m.last_seen).map((m) => { const on = S.now - m.last_seen < 45000, f = face(m.email, on ? "" : "away"); f.title = on ? `${m.name} is here` : `${m.name} was here ${ago(m.last_seen)}`; return f; });
     const inShow = r.key === "shows" || r.key === "show" || r.key === "episode" || r.key === "character" || r.key === "file";
@@ -1337,6 +1379,7 @@
     else out = (pages[r.key] || pages.home)();
     if (!out) out = [none("home", "That was moved to the trash or does not exist."), h("div", { class: "row mid" }, btn("Go home", () => go("home")))];
     head();
+    if (r.key === "home") out.splice(1, 0, noteBar(true)); else out.unshift(noteBar());
     const kids = out.flat(5).filter(Boolean), y = scrollY, keep = Object.fromEntries([...app.querySelectorAll("[data-keep]")].map((x) => [x.dataset.keep, x.scrollLeft]));
     // Reuse pictures that are already on screen, so a refresh never makes them blink.
     const pool = new Map(); app.querySelectorAll("img").forEach((i) => { const a = pool.get(i.src) || []; a.push(i); pool.set(i.src, a); });

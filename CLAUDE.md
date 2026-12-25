@@ -471,6 +471,10 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
 - Adding files: `upload(preset, files?)` is the one Upload box (side menu, Episodes, Files, episode Files, the + menu, files dropped or
   pasted anywhere). It guesses the kind (`kindOf()`: name, then length, over 60 s = finished episode), makes an episode for a finished
   video, and offers "New version of..." when the name matches (`squash()`). With `preset.then` (a shot's picture) it skips the box.
+- Notes to each other: the paper plane (`tell()`) on an episode, character, file or video sends one person a note about it. A note is a
+  doc of kind `note` (`data.to`, `text`, `about`, `seen`), made and marked seen only through `POST /api/work/note[/:id/seen]`; `state`, the
+  download and every doc route hide it from everyone but the two people. It waits in `noteBar()` (big on Home, one line on other pages,
+  count in the tab title) until opened or "Got it"; the sender sees "Seen" in `noteLog()`. Optional email through Resend.
 - Comments can be edited by their author (`comment/:id/edit`, `edited_at`, migration 0020).
 - `work_rev` goes up on every change; open pages poll `state?rev=` every 12 seconds.
 - This repo is public: never commit scripts, characters, pictures or people's emails here. Content is loaded
