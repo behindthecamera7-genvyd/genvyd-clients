@@ -263,3 +263,8 @@ dialog.menu{max-height:min(70vh,560px);overflow-y:auto}.edit textarea{min-height
 .notebar{display:flex;gap:12px;align-items:center;background:var(--sun);color:var(--purple);border-radius:16px;padding:9px 12px}.notebar .grow{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.notebar .btn{background:var(--purple);color:#fff;flex:none}
 .notething{display:flex;gap:12px;align-items:center;background:var(--fill);border-radius:14px;padding:10px}.notething>span:last-child{display:grid;line-height:1.35}.seen{color:light-dark(#157a4b,#5fe0a1);font-weight:700}
 @media(max-width:560px){.notecard .pic{flex-basis:100%}.foryou{padding:14px}}
+
+/* Approve or ask for changes */
+.verdict{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;background:var(--fill);border-radius:14px;padding:9px 12px}.verdict .btn{background:var(--fill2)}
+.verdict .btn[aria-pressed=true]{background:#157a4b;color:#fff}.verdict .btn+.btn[aria-pressed=true]{background:#b3261e}.verdict.done>p{color:light-dark(#157a4b,#5fe0a1);font-weight:700}.verdict.redo>p{color:light-dark(#b3261e,#ff9d94);font-weight:700}
+.player figcaption .row>.row{flex:0 1 auto;max-width:100%}

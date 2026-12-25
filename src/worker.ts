@@ -11,7 +11,7 @@
  */
 
 import { makePdf, PdfCanvas, hex, tint, type PdfBlock } from "./pdf";
-import { workhouse, workDigest, workBackup, WORK_DIR } from "./workhouse";
+import { workhouse, workDigest, workBackup, workTick, WORK_DIR } from "./workhouse";
 
 export interface Env {
   DB: D1Database;
@@ -3811,14 +3811,17 @@ export default {
         await runDigest(env).catch((err) => console.error("digest failed", err));
         await runClientAlerts(env).catch((err) => console.error("client alerts failed", err));
         await checkApprovals(env).catch((err) => console.error("approval checks failed", err));
+        await workTick(env).catch((err) => console.error("workhouse tick failed", err));
         await workDigest(env).catch((err) => console.error("workhouse digest failed", err));
       })(),
     );
   },
 
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     try {
-      return await route(req, env);
+      const res = await route(req, env);
+      if (res.ok && new URL(req.url).pathname === "/api/work/state") ctx.waitUntil(workTick(env, 60_000));
+      return res;
     } catch (err) {
       if (err instanceof HttpError) return json({ error: err.message }, err.status);
       console.error(err);

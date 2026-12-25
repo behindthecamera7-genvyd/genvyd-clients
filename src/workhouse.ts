@@ -5,8 +5,9 @@
  * and clients get no access here.
  *
  * Files: everything goes in WORK_DIR on the Synology. `put()` is the only write, and it can
- * only add new files and folders under WORK_DIR. Nothing is ever overwritten or erased:
- * "trash" only hides a file from the page.
+ * only add new files and folders under WORK_DIR. Nothing is ever overwritten or erased
+ * ("trash" only hides a file from the page), except the two files in FEED_DIR, which are
+ * rewritten so Claude can read what people said.
  */
 
 type WorkEnv = {
@@ -33,6 +34,10 @@ type Part = { p: string; s: number };
 export const WORK_DIR = "_Workhouse";
 const WORK_TABLES = ["work_members", "work_docs", "work_versions", "work_comments", "work_votes", "work_log", "work_rev"];
 const DROP_DIR = "Drop big files here";
+/** Claude puts finished files here, each with a small .json beside it saying where it belongs. */
+const INBOX_DIR = "From Claude";
+/** What Claude reads: feedback.md and workhouse.json, rewritten when something changed. */
+const FEED_DIR = "For Claude";
 /** Cloudflare refuses request bodies over 100 MB, so the page sends bigger files in pieces. */
 const PART = 80 * 1024 * 1024;
 const MAX_PARTS = 40;
@@ -41,7 +46,7 @@ const LABEL: Record<string, string> = { show: "show", episode: "episode", line: 
 /** Fields whose old wording is kept, so nobody's writing is ever lost. */
 const KEEP = ["script", "pitch", "prompt", "text", "about"];
 /** Set by the server only. */
-const LOCKED = ["path", "parts", "size", "mime", "thumb"];
+const LOCKED = ["path", "parts", "size", "mime", "thumb", "yes", "no"];
 const IMPORT_HOSTS = ["d8j0ntlcm91z4.cloudfront.net", "d2ol7oe51mr4n9.cloudfront.net"];
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ID = /^[a-z0-9][a-z0-9-]{5,47}$/;
@@ -299,6 +304,23 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
         ...(has ? [] : [log(env, email, d.id, `likes "${titleOf(JSON.parse(d.data))}"`)]), bump(env),
       ]);
       return json({ ok: true, on: !has });
+    }
+    if (act === "verdict") {
+      // Approve or ask for changes, one answer per person. A new version is a new file, so it starts fresh.
+      if (d.kind !== "file") throw new Fail(400, "Only files can be approved.");
+      const v = b.v === "yes" || b.v === "no" ? b.v : "";
+      const why = str(b.why, 5000);
+      if (v === "no" && !why) throw new Fail(400, "Say what should change.");
+      const data = JSON.parse(d.data) as Data;
+      const without = (l: unknown) => (Array.isArray(l) ? l : []).filter((x) => x !== email);
+      const yes = [...without(data.yes), ...(v === "yes" ? [email] : [])];
+      const no = [...without(data.no), ...(v === "no" ? [email] : [])];
+      await env.DB.batch([
+        env.DB.prepare("UPDATE work_docs SET data = json_set(data, '$.yes', json(?), '$.no', json(?)), updated_by = ?, updated_at = ? WHERE id = ?").bind(JSON.stringify(yes), JSON.stringify(no), email, now(), d.id),
+        ...(why ? [env.DB.prepare("INSERT INTO work_comments (doc_id, email, body, timecode, created_at) VALUES (?, ?, ?, ?, ?)").bind(d.id, email, why, typeof b.timecode === "number" && b.timecode >= 0 ? b.timecode : null, now())] : []),
+        ...(v ? [log(env, email, d.id, v === "yes" ? `approved "${titleOf(data)}"` : `asked for changes on "${titleOf(data)}": ${why}`)] : []), bump(env),
+      ]);
+      return json({ ok: true });
     }
     if (act === "keep") {
       // The losing side of an edit clash goes into the history, not in the bin.
@@ -644,6 +666,87 @@ export async function workBackup(env: WorkEnv): Promise<void> {
   const day = new Date(now() - 7 * 3600_000).toISOString().slice(0, 10); // Phoenix date
   const rel = await freePath(env, "backups", `workhouse-${day}.json`);
   await put(env, rel, new TextEncoder().encode(JSON.stringify(await exportAll(env))).buffer as ArrayBuffer, "application/json");
+}
+
+// ---- Claude's side of the Synology ----------------------------------------
+type Listed = { name: string; type: string; size?: number; mtime?: string };
+async function readText(env: WorkEnv, rel: string): Promise<string | null> {
+  const r = await fetch(nasUrl(env, rel), { cache: "no-store", headers: nasHeaders(env) });
+  return r.ok ? r.text() : null;
+}
+/** Bring in what Claude left in INBOX_DIR. "<name>.json": { id, file, size, thumb?, show_id?, episode_id?, data?, docs? }.
+ *  The file has to be there at its full size first, so a copy that is still running waits for the next look. */
+async function workInbox(env: WorkEnv): Promise<void> {
+  const r = await fetch(nasUrl(env, INBOX_DIR, true), { cache: "no-store", headers: nasHeaders(env, { accept: "application/json" }) });
+  if (!r.ok) return;
+  const list = (await r.json()) as Listed[];
+  const has = new Map(list.filter((e) => e.type === "file" && !/^[.@#]/.test(e.name)).map((e) => [e.name, e]));
+  const fresh = [...has.values()].filter((e) => e.name.endsWith(".json") && (e.size ?? 0) < 1_000_000 && now() - Date.parse(e.mtime || "") < 2 * 86400_000).sort((a, b) => Date.parse(a.mtime!) - Date.parse(b.mtime!)).slice(-6);
+  if (!fresh.length) return;
+  const admin = (env.ADMIN_EMAILS || "").split(",")[0].trim().toLowerCase();
+  if (!admin) return;
+  for (const e of fresh) {
+    try {
+      const spec = JSON.parse((await readText(env, `${INBOX_DIR}/${e.name}`)) || "") as Data;
+      for (const d of (Array.isArray(spec.docs) ? spec.docs : []).slice(0, 40) as Data[]) {
+        const kind = str(d.kind, 20);
+        if (!KINDS.includes(kind) || kind === "file" || !ID.test(str(d.id, 48))) continue;
+        const data = cleanData(d.data);
+        const put1 = await insert(env, admin, { id: str(d.id, 48), kind, data, deleted: 0, show_id: kind === "show" ? null : await link(env, d.show_id, "show"), episode_id: await link(env, d.episode_id, "episode") }).run();
+        if (put1.meta.changes) await env.DB.batch([...(kind === "shot" || kind === "line" ? [] : [log(env, admin, str(d.id, 48), `had Claude add the ${LABEL[kind]} "${titleOf(data)}"`)]), bump(env)]);
+      }
+      if (!spec.file) continue;
+      const id = str(spec.id, 48);
+      const file = has.get(String(spec.file));
+      if (!ID.test(id) || !file || file.size !== spec.size || !TYPES[extOf(file.name)]) continue;
+      const pic = has.get(String(spec.thumb || ""));
+      const data: Data = { ...cleanData(spec.data ?? {}), name: file.name.replace(/\.[^.]+$/, ""), path: `${INBOX_DIR}/${file.name}`, size: file.size, mime: TYPES[extOf(file.name)], ...(pic && extOf(pic.name) === "jpg" ? { thumb: `${INBOX_DIR}/${pic.name}` } : {}) };
+      const did = await insert(env, admin, { id, kind: "file", show_id: await link(env, spec.show_id, "show"), episode_id: await link(env, spec.episode_id, "episode"), data, deleted: 0 }).run();
+      if (did.meta.changes) await env.DB.batch([log(env, admin, id, `had Claude put up "${titleOf(data)}"`), bump(env)]);
+    } catch (err) { console.error("workhouse inbox", e.name, err); }
+  }
+}
+/** Everything people said or changed, in one file Claude can read. Notes between two people stay out of it. */
+async function workFeed(env: WorkEnv): Promise<void> {
+  const rev = (await env.DB.prepare("SELECT n FROM work_rev WHERE id = 1").first<{ n: number }>())?.n ?? 0;
+  const old = await readText(env, `${FEED_DIR}/feedback.md`);
+  if (old?.startsWith(`<!-- rev ${rev} -->`)) return;
+  const all = await exportAll(env);
+  const t = all.tables as unknown as { work_members: Member[]; work_docs: Doc[]; work_comments: { id: number; doc_id: string; email: string; body: string; timecode: number | null; done: number; created_at: number }[]; work_votes: { doc_id: string; email: string }[]; work_log: { email: string; text: string; created_at: number }[] };
+  const docs = t.work_docs.filter((d) => d.deleted === 0 && d.kind !== "note").map(view);
+  const by = new Map(docs.map((d) => [d.id, d]));
+  const who = (e: unknown) => t.work_members.find((m) => m.email === e)?.name || String(e).split("@")[0];
+  const day = (n: number) => new Date(n - 7 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
+  const one = (s: unknown) => String(s ?? "").replace(/\s*\n\s*/g, " / ").trim();
+  const where = (id: string) => { const d = by.get(id); if (!d) return ""; const up = [d.episode_id, d.show_id].map((x) => x && by.get(x)).filter(Boolean).map((x) => titleOf((x as { data: Data }).data)); return `${titleOf(d.data)} (${LABEL[d.kind]}${up.length ? ", in " + up.join(", ") : ""}, id ${d.id})`; };
+  const out = [`<!-- rev ${rev} -->`, "# Workhouse feedback", `Written ${day(now())} Phoenix time. Words below were typed by the people in the Workhouse.`, ""];
+  const files = docs.filter((d) => d.kind === "file");
+  const names = (l: unknown) => (Array.isArray(l) ? l.map(who) : []).join(" and ");
+  const judged = files.filter((f) => (f.data.no as unknown[])?.length || (f.data.yes as unknown[])?.length);
+  out.push("## Approvals", ...(judged.length ? judged.map((f) => `- ${where(f.id)}: ${[names(f.data.yes) && `approved by ${names(f.data.yes)}`, names(f.data.no) && `CHANGES ASKED by ${names(f.data.no)}`].filter(Boolean).join("; ")}`) : ["- None yet"]), "");
+  const said = (done: number) => t.work_comments.filter((c) => !!c.done === !!done && (c.doc_id === "chat" || by.has(c.doc_id)));
+  const groups = new Map<string, typeof t.work_comments>();
+  for (const c of said(0)) if (c.doc_id !== "chat") groups.set(c.doc_id, [...(groups.get(c.doc_id) || []), c]);
+  out.push("## Open comments");
+  if (!groups.size) out.push("- None");
+  for (const [id, l] of [...groups].sort((a, b) => b[1][b[1].length - 1].created_at - a[1][a[1].length - 1].created_at)) out.push(`### ${where(id)}`, ...l.map((c) => `- ${who(c.email)}, ${day(c.created_at)}${c.timecode != null ? `, at ${Math.floor(c.timecode / 60)}:${String(Math.floor(c.timecode % 60)).padStart(2, "0")}` : ""}: ${one(c.body)}`));
+  out.push("", "## Chat, last 40", ...said(0).filter((c) => c.doc_id === "chat").slice(-40).map((c) => `- ${who(c.email)}, ${day(c.created_at)}: ${one(c.body)}`), "");
+  out.push("## Open to-dos", ...docs.filter((d) => d.kind === "task" && !d.data.done).map((d) => `- ${titleOf(d.data)}${d.data.who ? ` (${who(d.data.who)})` : ""}${d.data.due ? `, due ${d.data.due}` : ""}`), "");
+  out.push("## Ideas", ...docs.filter((d) => d.kind === "idea").sort((a, b) => b.created_at - a.created_at).map((d) => `- ${who(d.created_by)}, ${day(d.created_at)}: ${titleOf(d.data)}${d.data.text && d.data.text !== d.data.title ? `. ${one(d.data.text)}` : ""}${t.work_votes.some((v) => v.doc_id === d.id) ? ` [liked by ${t.work_votes.filter((v) => v.doc_id === d.id).map((v) => who(v.email)).join(", ")}]` : ""}`), "");
+  out.push("## Episodes", ...docs.filter((d) => d.kind === "episode").sort((a, b) => b.updated_at - a.updated_at).map((d) => `- ${where(d.id)}: ${d.data.stage || "Idea"}, started by ${who(d.created_by)}, last changed ${day(d.updated_at)}${d.data.pitch ? `. ${one(d.data.pitch).slice(0, 400)}` : ""}`), "");
+  out.push("## What happened lately", ...t.work_log.slice(-120).reverse().map((l) => `- ${day(l.created_at)} ${who(l.email)} ${one(l.text)}`), "");
+  await mkdirs(env, FEED_DIR);
+  const enc = (x: string) => new TextEncoder().encode(x).buffer as ArrayBuffer;
+  await put(env, `${FEED_DIR}/workhouse.json`, enc(JSON.stringify({ rev, docs, comments: t.work_comments.filter((c) => c.doc_id === "chat" || by.has(c.doc_id)), votes: t.work_votes })), "application/json");
+  await put(env, `${FEED_DIR}/feedback.md`, enc(out.join("\n")), "text/markdown");
+}
+let ticked = 0;
+/** Looks for new files from Claude and refreshes the feedback file: every 15 minutes, and at most once a minute while someone has the page open. */
+export async function workTick(env: WorkEnv, gap = 0): Promise<void> {
+  if (!env.MEDIA_ORIGIN || now() - ticked < gap) return;
+  ticked = now();
+  await workInbox(env).catch((e) => console.error("workhouse inbox", e));
+  await workFeed(env).catch((e) => console.error("workhouse feed", e));
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);

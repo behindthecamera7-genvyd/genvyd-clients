@@ -664,7 +664,7 @@
       const prompt = quiet(f, "prompt", note, { placeholder: "Paste the prompt that made it" }, true);
       return [h("div", { class: "stage" }, media, nav.close(), h("div", { class: "arrows" }, nav.prev(), nav.next())),
         h("div", { class: "side" }, h("div", { class: "row end nowrap" }, h("span", { class: "sm muted" }, nav.where()), h("div", { class: "row nowrap" }, ibtn("send", "Send this to someone", () => tell(f)), heart(f), h("a", { class: "ibtn", href: src(f) + "?download=1", download: "", "aria-label": "Download", title: "Download" }, icon("down")), ibtn("more", "More", (e) => menu(e, [isImg(f) && ["draw", "Draw on top", () => sketch({}, f)], cover(doc(f.episode_id), "Use as episode cover"), cover(doc(f.data.character), "Use as character picture"), cover(doc(f.show_id), "Use as show cover"), ...versionMenu, ["trash", "Move to trash", trashIt(f, () => again()), "bad"]])), nav.close())),
-          h("div", {}, quiet(f, f.data.title ? "title" : "name", note, { class: "quiet big", "aria-label": "Name" }), h("p", { class: "sm muted" }, `${TYPES[f.data.type] || "File"} from ${name(f.created_by)}, ${ago(f.created_at)}, ${size(f.data.size)} `, note)), versions,
+          h("div", {}, quiet(f, f.data.title ? "title" : "name", note, { class: "quiet big", "aria-label": "Name" }), h("p", { class: "sm muted" }, `${TYPES[f.data.type] || "File"} from ${name(f.created_by)}, ${ago(f.created_at)}, ${size(f.data.size)} `, note)), versions, verdict(f, isVid(f) ? player : null, again),
           talk(f.id, isVid(f) || isAud(f) ? player : null),
           h("details", { open: !!f.data.prompt }, h("summary", {}, "Prompt"), h("div", { class: "stack" }, prompt, btn([icon("copy"), "Copy prompt"], copy(() => prompt.value), "small"))),
           h("details", {}, h("summary", {}, "Where it belongs"), h("div", { class: "stack" }, field("Kind", type), field("Show", show), field("Episode", ep), field("Character", ch))))];
@@ -869,13 +869,24 @@
       h("div", { class: "stages", role: "group", "aria-label": "Stage" }, STAGES.map((st, i) => h("button", { type: "button", class: i < at ? "past" : "", "aria-pressed": String(i === at), title: `Move to ${st}`, onclick: () => setField(e, "stage", st) }, st))), tabs("episode-" + e.id, items, tab)),
       tab === "shots" ? boardDrag(h("div", { class: isWide() ? "withside" : "" }, h("div", { class: "stack gap" }, body), isWide() && h("aside", { class: "rail", "data-ykeep": "rail" }, tab === "shots" ? rail() : side())), e) : h("div", { class: isWide() ? "withside" : "" }, h("div", { class: "stack gap" }, body), isWide() && h("aside", { class: "rail", "data-ykeep": "rail" }, tab === "shots" ? rail() : side()))];
   }
+  /** Approve or ask for changes. One answer per person, on each version. */
+  function verdict(f, player, then = () => {}) {
+    const yes = f.data.yes || [], no = f.data.no || [], me = S.me.email, all = S.members.map((m) => m.email), wait = all.filter((e) => !yes.includes(e) && !no.includes(e)), said = (l) => l.map((e) => (e === me ? "you" : name(e))).join(" and ");
+    const set = guard(async (body) => { await api(`doc/${f.id}/verdict`, body); await sync(true); then(); });
+    const ask = () => { const at = player && player.currentTime > 0 ? player.currentTime : null, t = h("textarea", { rows: 3, maxlength: 5000, "aria-label": "What should change?", placeholder: "What should change?" }), pin = at != null && h("input", { type: "checkbox" }); player?.pause();
+      const d = modal("What should change?", h("form", { class: "stack", onsubmit: guard(async (e) => { e.preventDefault(); if (!t.value.trim()) return toast("Say what should change."); await set({ v: "no", why: t.value, timecode: pin && pin.checked ? at : null }); d.close(); toast("Sent. It is on the list of changes to make."); }) }, t, pin && h("label", { class: "row nowrap" }, pin, h("span", {}, `This is about ${clock(at)} in the video`)), h("button", { class: "btn hot" }, "Ask for changes")), { light: true }); t.focus(); };
+    const done = !no.length && !wait.length;
+    return h("div", { class: "verdict" + (done ? " done" : no.length ? " redo" : "") }, h("div", { class: "row" }, h("button", { type: "button", class: "btn small", "aria-pressed": String(yes.includes(me)), onclick: () => set({ v: yes.includes(me) ? "" : "yes" }) }, yes.includes(me) ? "Approved" : "Approve"), h("button", { type: "button", class: "btn small", "aria-pressed": String(no.includes(me)), onclick: () => (no.includes(me) ? set({ v: "" }) : ask()) }, "Needs changes")),
+      h("p", { class: "sm" }, done ? "Approved by everyone" : [no.length && `Changes asked by ${said(no)}`, yes.length && `Approved by ${said(yes)}`, wait.length && (yes.length || no.length) && `Waiting on ${said(wait)}`].filter(Boolean).join(". ") || "Not approved yet"));
+  }
   const watching = new Map(); // which version is showing, by its newest version
   /** A finished video with a switch for its versions. */
   function playerFor(f) {
     const st = stackOf(f), on = st.list.find((x) => x.id === watching.get(f.id)) || f, fig = h("figure", { class: "player" });
     const swap = (id) => { watching.set(f.id, id); fig.replaceWith(playerFor(f)); };
-    fig.append(h("video", { src: src(on), controls: true, playsinline: true, preload: "metadata", poster: thumb(on) }), h("figcaption", { class: "stack" }, h("div", { class: "row end" }, h("strong", { class: "grow" }, title(on)), h("div", { class: "row" }, heart(on), btn([icon("send"), "Send"], () => tell(on), "small"), btn([icon("chat"), comments(on.id).length ? `Comments ${comments(on.id).length}` : "Comment on it"], () => openFile(on.id), "small"), btn([icon("plus"), "New version"], () => newVersion(on, () => watching.delete(f.id)), "small"))),
-      st.list.length > 1 && h("div", { class: "row" }, seg("Version", st.list.map((x) => [x.id, `v${st.no(x)}`]).reverse(), on.id, swap), h("span", { class: "sm muted" }, on === st.last ? `Newest, added ${ago(on.created_at)}` : `Older version, added ${ago(on.created_at)}`))));
+    const video = h("video", { src: src(on), controls: true, playsinline: true, preload: "metadata", poster: thumb(on) });
+    fig.append(video, h("figcaption", { class: "stack" }, h("div", { class: "row end" }, h("strong", { class: "grow" }, title(on)), h("div", { class: "row" }, heart(on), btn([icon("send"), "Send"], () => tell(on), "small"), btn([icon("chat"), comments(on.id).length ? `Comments ${comments(on.id).length}` : "Comment on it"], () => openFile(on.id), "small"), btn([icon("plus"), "New version"], () => newVersion(on, () => watching.delete(f.id)), "small"))),
+      st.list.length > 1 && h("div", { class: "row" }, seg("Version", st.list.map((x) => [x.id, `v${st.no(x)}`]).reverse(), on.id, swap), h("span", { class: "sm muted" }, on === st.last ? `Newest, added ${ago(on.created_at)}` : `Older version, added ${ago(on.created_at)}`)), verdict(on, video)));
     return fig;
   }
   const DOT = { "To do": "", "Making it": "making", "Got it": "got", Redo: "redo" };

@@ -441,7 +441,7 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
 - Files up to 3 GB: `upload/start`, `part/:id?n=` (80 MB pieces, since Cloudflare refuses bodies over 100 MB),
   `upload/finish`. A file in pieces is stored as `<name>.parts/part-NN` and `media()` joins them, with Range.
   Bigger files: copy into `_Workhouse/Drop big files here` in Finder. Only types in `TYPES` open in the browser.
-- `put()` and `mkdirs()` are its only writes to the Synology, always under `_Workhouse/`, never overwriting.
+- `put()` and `mkdirs()` are its only writes to the Synology, always under `_Workhouse/`, never overwriting (except the two feedback files).
   Trash only hides; nothing is erased.
 - The page (`public/workhouse/work.js`) is built around shows. Side menu on a computer (Home, Chat, To-dos, each
   show), bottom bar on a phone. Routes: `#show-<id>/<episodes|characters|files|ideas|prompts|about>` (`show-all` = every
@@ -475,6 +475,13 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   doc of kind `note` (`data.to`, `text`, `about`, `seen`), made and marked seen only through `POST /api/work/note[/:id/seen]`; `state`, the
   download and every doc route hide it from everyone but the two people. It waits in `noteBar()` (big on Home, one line on other pages,
   count in the tab title) until opened or "Got it"; the sender sees "Seen" in `noteLog()`. Optional email through Resend.
+- Approvals: `verdict()` on each video and file, `POST doc/:id/verdict` {v: yes / no / "", why, timecode}. One answer per person in `data.yes` /
+  `data.no` (emails, server only). "Needs changes" needs words, saved as a comment. A new version starts fresh.
+- Claude and the Synology (`workTick()`: every 15 minutes, and at most once a minute while someone has the page open):
+  `workInbox()` brings in what is in `_Workhouse/From Claude/`: a file plus "<name>.json" { id, file, size (exact bytes), thumb (jpg), show_id,
+  episode_id, data, docs? }, written last; read for 2 days, safe to see twice, files stay where they are. `workFeed()` rewrites
+  `_Workhouse/For Claude/feedback.md` (approvals, open comments, chat, to-dos, ideas, episodes, recent changes) and `workhouse.json` when
+  `work_rev` changed. Notes between two people are left out.
 - Comments can be edited by their author (`comment/:id/edit`, `edited_at`, migration 0020).
 - `work_rev` goes up on every change; open pages poll `state?rev=` every 12 seconds.
 - This repo is public: never commit scripts, characters, pictures or people's emails here. Content is loaded
