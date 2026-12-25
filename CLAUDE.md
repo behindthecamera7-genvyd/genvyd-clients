@@ -443,6 +443,13 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   Bigger files: copy into `_Workhouse/Drop big files here` in Finder. Only types in `TYPES` open in the browser.
 - `put()` and `mkdirs()` are its only writes to the Synology, always under `_Workhouse/`, never overwriting.
   Trash only hides; nothing is erased.
+- The page (`public/workhouse/work.js`) is built around shows. Side menu on a computer (Home, Chat, To-dos, each
+  show), bottom bar on a phone. Routes: `#show-<id>/<episodes|characters|files|ideas|prompts|about>` (`show-all` = every
+  show), `#episode-<id>/<watch|script|shots|files|talk>`, `#character-<id>`. Old links (`#ideas`, `#files`...) go to
+  `show-all`. New things take their show and episode from the page you are on (`ctx()`). Shots and files open in a window
+  you can page through (`pager()`); the browser Back button closes windows (`history.state.dlg`; navigate with `go()`,
+  never by setting `location.hash` from inside a window). Uploads run in the corner (`#tray`) while you keep working.
+  `draw()` rebuilds the page and reuses pictures already on screen. Search everything: `/` or Cmd+K (`finder()`).
 - `work_rev` goes up on every change; open pages poll `state?rev=` every 12 seconds.
 - This repo is public: never commit scripts, characters, pictures or people's emails here. Content is loaded
   with a starter pack file (`{ app: "workhouse-starter", docs, files, covers }`), safe to load twice.

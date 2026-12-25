@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex, nofollow">
-  <meta name="theme-color" content="#ff8a00">
+  <meta name="theme-color" content="#1f1235">
   <meta name="apple-mobile-web-app-title" content="Workhouse">
   <title>The Workhouse</title>
   <link rel="icon" href="/workhouse/icon.svg" type="image/svg+xml">
@@ -14,15 +14,11 @@
   <link rel="stylesheet" href="/workhouse/work.css">
 </head>
 <body>
-  <header>
-    <div class="bar">
-      <a class="logo" href="#home"><img src="/workhouse/icon.svg" alt="" width="40" height="40">The Workhouse</a>
-      <div id="here" class="here" aria-label="Who is here"></div>
-      <button id="add" class="btn hot" type="button">Add</button>
-    </div>
-    <nav id="nav" aria-label="Sections"></nav>
-  </header>
-  <main id="app"><p class="empty">Opening the Workhouse...</p></main>
+  <aside id="side"></aside>
+  <header id="bar"></header>
+  <main id="app"><p class="muted">Opening the Workhouse...</p></main>
+  <nav id="tabs" aria-label="Main"></nav>
+  <div id="tray" role="status" hidden></div>
   <div id="toast" role="status" hidden></div>
   <script src="/workhouse/work.js"></script>
 </body>
