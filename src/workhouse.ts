@@ -36,8 +36,8 @@ const DROP_DIR = "Drop big files here";
 /** Cloudflare refuses request bodies over 100 MB, so the page sends bigger files in pieces. */
 const PART = 80 * 1024 * 1024;
 const MAX_PARTS = 40;
-const KINDS = ["show", "episode", "shot", "idea", "character", "prompt", "file", "task"];
-const LABEL: Record<string, string> = { show: "show", episode: "episode", shot: "shot", idea: "idea", character: "character", prompt: "prompt", file: "file", task: "to-do" };
+const KINDS = ["show", "episode", "line", "shot", "idea", "character", "prompt", "file", "task"];
+const LABEL: Record<string, string> = { show: "show", episode: "episode", line: "script line", shot: "shot", idea: "idea", character: "character", prompt: "prompt", file: "file", task: "to-do" };
 /** Fields whose old wording is kept, so nobody's writing is ever lost. */
 const KEEP = ["script", "pitch", "prompt", "text", "about"];
 /** Set by the server only. */
@@ -256,6 +256,7 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
   }
   if (seg[0] === "import") return importFile(env, email, b);
   if (seg[0] === "drop") return dropTake(env, email, b);
+  if (seg[0] === "bulk") return bulk(env, email, b);
 
   if (seg[0] === "doc" && !seg[1]) {
     const kind = str(b.kind, 20);
@@ -269,7 +270,7 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
       episode_id: await link(env, b.episode_id, "episode"),
     }).run();
     if (!r.meta.changes) return json({ ok: true, id, existed: true });
-    await env.DB.batch([...(kind === "shot" || b.quiet ? [] : [log(env, email, id, `added the ${LABEL[kind]} "${titleOf(data)}"`)]), bump(env)]);
+    await env.DB.batch([...(kind === "shot" || kind === "line" || b.quiet ? [] : [log(env, email, id, `added the ${LABEL[kind]} "${titleOf(data)}"`)]), bump(env)]);
     return json({ ok: true, id });
   }
 
@@ -282,7 +283,7 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
       if (d.kind === "show" && act === "trash" && !admin) throw new Fail(403, "Only Anthony can remove a whole show.");
       await env.DB.batch([
         env.DB.prepare("UPDATE work_docs SET deleted = ?, updated_by = ?, updated_at = ? WHERE id = ?").bind(act === "trash" ? 1 : 0, email, now(), d.id),
-        log(env, email, d.id, `${act === "trash" ? "moved to trash" : "brought back"}: ${titleOf(JSON.parse(d.data))}`), bump(env),
+        ...(d.kind === "line" ? [] : [log(env, email, d.id, `${act === "trash" ? "moved to trash" : "brought back"}: ${titleOf(JSON.parse(d.data))}`)]), bump(env),
       ]);
       return json({ ok: true });
     }
@@ -326,7 +327,12 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
     const id = Number(seg[1]);
     const c = await env.DB.prepare("SELECT email FROM work_comments WHERE id = ?").bind(id).first<{ email: string }>();
     if (!c) throw new Fail(404, "That comment is gone.");
-    if (seg[2] === "done") await env.DB.batch([env.DB.prepare("UPDATE work_comments SET done = 1 - done WHERE id = ?").bind(id), bump(env)]);
+    if (seg[2] === "edit") {
+      if (c.email !== email) throw new Fail(403, "You can only change your own comments.");
+      const text = str(b.body, 5000);
+      if (!text) throw new Fail(400, "Write something first.");
+      await env.DB.batch([env.DB.prepare("UPDATE work_comments SET body = ?, edited_at = ? WHERE id = ?").bind(text, now(), id), bump(env)]);
+    } else if (seg[2] === "done") await env.DB.batch([env.DB.prepare("UPDATE work_comments SET done = 1 - done WHERE id = ?").bind(id), bump(env)]);
     else if (seg[2] === "delete") {
       if (c.email !== email) throw new Fail(403, "You can only delete your own comments.");
       await env.DB.batch([env.DB.prepare("DELETE FROM work_comments WHERE id = ?").bind(id), bump(env)]);
@@ -388,6 +394,42 @@ async function state(env: WorkEnv, url: URL, me: Member, admin: boolean): Promis
   return json({ ...base, docs: (docs.results as Doc[]).map(view), comments: comments.results, votes: votes.results, log: logs.results });
 }
 
+/** "worked on" shows once an hour per person and episode, however many lines they write. */
+async function workedOn(env: WorkEnv, email: string, ep: string): Promise<D1PreparedStatement[]> {
+  const recent = await env.DB.prepare("SELECT id FROM work_log WHERE email = ? AND doc_id = ? AND text LIKE 'worked on%' AND created_at > ?").bind(email, ep, now() - 3600_000).first();
+  if (recent) return [];
+  const e = await env.DB.prepare("SELECT data FROM work_docs WHERE id = ?").bind(ep).first<{ data: string }>();
+  return e ? [log(env, email, ep, `worked on "${titleOf(JSON.parse(e.data))}"`)] : [];
+}
+
+/**
+ * Many script lines (or shot order numbers) at once: paste a script, move a scene, undo. Everything
+ * lands together or not at all, in a handful of statements however long the script is.
+ */
+const SHOT_KEYS = ["ord", "aside", "scene", "say"];
+async function bulk(env: WorkEnv, email: string, b: Data): Promise<Response> {
+  const ep = await getDoc(env, str(b.episode_id, 48));
+  if (ep.kind !== "episode") throw new Fail(400, "That is not an episode.");
+  const list = (v: unknown) => { const l = Array.isArray(v) ? v : []; if (l.length > 1500) throw new Fail(413, "That is too much at once."); return l; };
+  const idOf = (v: unknown) => { const id = str(v, 48); if (!ID.test(id)) throw new Fail(400, "Bad id."); return id; };
+  const add = list(b.add).map((x) => ({ id: idOf(x?.id), data: JSON.stringify(cleanData(x?.data)) }));
+  const set = list(b.set).map((x) => ({ id: idOf(x?.id), set: cleanData(x?.set) }));
+  const shot = set.map((x) => ({ id: x.id, set: Object.fromEntries(Object.entries(x.set).filter(([k]) => SHOT_KEYS.includes(k))) }));
+  const trash = list(b.trash).map(idOf), back = list(b.back).map(idOf);
+  const t = now(), stmts: D1PreparedStatement[] = [];
+  if (add.length) stmts.push(env.DB.prepare(`INSERT OR IGNORE INTO work_docs (id, kind, show_id, episode_id, data, created_by, updated_by, created_at, updated_at, deleted)
+    SELECT j.value ->> 'id', 'line', ?, ?, j.value ->> 'data', ?, ?, ?, ?, 0 FROM json_each(?) AS j`).bind(ep.show_id, ep.id, email, email, t, t, JSON.stringify(add)));
+  for (const [kind, rows] of [["line", set], ["shot", shot]] as const) {
+    if (rows.length) stmts.push(env.DB.prepare(`UPDATE work_docs SET data = json_patch(work_docs.data, j.value -> 'set'), updated_by = ?, updated_at = ?
+      FROM json_each(?) AS j WHERE work_docs.id = j.value ->> 'id' AND work_docs.kind = ? AND work_docs.episode_id = ?`).bind(email, t, JSON.stringify(rows), kind, ep.id));
+  }
+  for (const [ids, gone] of [[trash, 1], [back, 0]] as const) {
+    if (ids.length) stmts.push(env.DB.prepare("UPDATE work_docs SET deleted = ?, updated_by = ?, updated_at = ? WHERE id IN (SELECT value FROM json_each(?)) AND kind = 'line' AND episode_id = ?").bind(gone, email, t, JSON.stringify(ids), ep.id));
+  }
+  await env.DB.batch([...stmts, ...(b.quiet ? [] : await workedOn(env, email, ep.id)), bump(env)]);
+  return json({ ok: true });
+}
+
 async function save(env: WorkEnv, email: string, d: Doc, b: Data): Promise<Response> {
   const cur = JSON.parse(d.data) as Data;
   const set = cleanData(b.set ?? {});
@@ -420,7 +462,8 @@ async function save(env: WorkEnv, email: string, d: Doc, b: Data): Promise<Respo
   else if (("script" in set && set.script !== cur.script) || ("pitch" in set && set.pitch !== cur.pitch)) {
     const recent = await env.DB.prepare("SELECT id FROM work_log WHERE email = ? AND doc_id = ? AND text LIKE 'worked on%' AND created_at > ?").bind(email, d.id, now() - 3600_000).first();
     if (!recent) stmts.push(log(env, email, d.id, `worked on "${titleOf(next)}"`));
-  } else if (d.kind === "task" && set.done === true && !cur.done) stmts.push(log(env, email, d.id, `finished "${titleOf(next)}"`));
+  } else if (d.kind === "line" && d.episode_id && "text" in set && set.text !== cur.text) stmts.push(...(await workedOn(env, email, d.episode_id)));
+  else if (d.kind === "task" && set.done === true && !cur.done) stmts.push(log(env, email, d.id, `finished "${titleOf(next)}"`));
   await env.DB.batch([...stmts, bump(env)]);
   return json({ ok: true });
 }

@@ -77,12 +77,14 @@
       const d = await api(`state?rev=${force ? 0 : S.rev}&at=${encodeURIComponent(location.hash.slice(1) || "home")}`);
       const first = !S.me;
       S = d.same ? { ...S, ...d } : d;
+      if (!d.same) for (const [id, x] of fresh) { if (doc(id)) { if (!made.has(id)) fresh.delete(id); } else S.docs.push(x); }
       head();
       if (!d.same) { if (first || force || !typing()) draw(); else stale = true; }
     } finally { busy = false; }
   }
-  let stale = false, dragging = false;
-  const typing = () => { const a = document.activeElement; return dragging || !!document.querySelector("dialog[open]") || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) || [...document.querySelectorAll("video,audio")].some((v) => !v.paused); };
+  let stale = false, dragging = false, reading = null;
+  const fresh = new Map(), made = new Map(); // script lines typed here that the server may not have yet
+  const typing = () => { const a = document.activeElement; return dragging || !!reading || !!document.querySelector("dialog[open]") || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) || [...document.querySelectorAll("video,audio")].some((v) => !v.paused); };
   const refresh = () => sync(true);
   const act = (fn) => guard(async (...a) => { const r = await fn(...a); await refresh(); return r; });
   document.addEventListener("focusout", () => setTimeout(() => { if (stale && !typing() && !saves.size) draw(); }, 400));
@@ -98,9 +100,11 @@
     const once = async () => {
       const val = el.type === "number" ? (el.value === "" ? null : Number(el.value)) : el.value;
       if (val === base) { saves.delete(id); return; }
+      if (d.kind === "line" && !doc(d.id) && !fresh.has(d.id)) { saves.delete(id); if (document.contains(el) && val) toast("That line was deleted by someone else."); return; }
       if (note) note.textContent = "Saving...";
       const sent = val;
       try {
+        await made.get(d.id);
         await api("doc/" + d.id, { set: { [key]: sent }, base: { [key]: base } });
         base = sent; d.data[key] = sent;
         if (el.value === String(sent ?? "")) saves.delete(id); else setTimeout(queue, 0);
@@ -152,6 +156,7 @@
     disk: '<rect x="3" y="5" width="18" height="6" rx="2"/><rect x="3" y="13" width="18" height="6" rx="2"/><path d="M7 8v.1M7 16v.1" stroke-width="3"/>',
     copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h9"/>', trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>', down: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
     play: '<path d="M7 4.500v15l12-7.500z" fill="currentColor"/>', pause: '<path d="M8 5v14M16 5v14" stroke-width="4"/>', undo: '<path d="M8 5L4 9l4 4"/><path d="M4 9h10a5.500 5.500 0 0 1 0 11h-3"/>', voice: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.500 9a4 4 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11"/>',
+    grip: '<path d="M9 6v.1M15 6v.1M9 12v.1M15 12v.1M9 18v.1M15 18v.1" stroke-width="3"/>', action: '<rect x="3" y="9" width="18" height="11" rx="2"/><path d="M3 9l2-5 16 3-.5 2M9 5l1.500 4M15 6l1 3"/>', text: '<path d="M5 6h14M5 11h14M5 16h9"/>',
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', star: '<path d="M12 3l2.700 5.700 6.300.8-4.600 4.300 1.200 6.200L12 17l-5.600 3 1.200-6.200L3 9.500l6.300-.8z"/>', people: '<circle cx="9" cy="8" r="4"/><path d="M2 20a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8M18 14a7 7 0 0 1 4 6"/>',
   };
   const icon = (n) => { const s = h("span", { class: "ic", "aria-hidden": "true" }); s.innerHTML = `<svg viewBox="0 0 24 24">${ICONS[n]}</svg>`; return s; };
@@ -197,6 +202,7 @@
     ({
       show: () => go("show-" + d.id), episode: () => go("episode-" + d.id), character: () => go("character-" + d.id),
       shot: () => goAnd(`episode-${d.episode_id}/shots`, () => openShot(d.id)), file: () => openFile(d.id), task: () => taskBox(d), idea: () => ideaBox(d),
+      line: () => goAnd(`episode-${d.episode_id}/script`, () => showLine(d.id)),
       prompt: () => goAnd(showHash(d.show_id, "prompts")),
     })[d.kind]?.();
   }
@@ -224,8 +230,9 @@
   const sure = (q, yes) => new Promise((r) => { let ok = false; const d = modal(q, h("div", { class: "row" }, btn(yes, () => { ok = true; d.close(); }, "hot"), btn("Cancel", () => d.close())), { closed: () => r(ok), light: true }); });
   /** Small list of actions: next to the button on a computer, from the bottom on a phone. */
   function menu(e, items) {
+    // An item can bring its own picture instead of an icon name.
     const at = e.currentTarget.getBoundingClientRect();
-    const d = modal("More", h("div", { class: "items" }, items.filter(Boolean).map(([ic, label, fn, cls]) => h("button", { type: "button", class: cls || "", onclick: () => { d.close(); setTimeout(fn, 0); } }, icon(ic), label))), { bare: true, cls: "menu", light: true });
+    const d = modal("More", h("div", { class: "items" }, items.filter(Boolean).map(([ic, label, fn, cls]) => h("button", { type: "button", class: cls || "", onclick: () => { d.close(); setTimeout(fn, 0); } }, ic instanceof Node ? ic : icon(ic), label))), { bare: true, cls: "menu", light: true });
     if (innerWidth > 700) { d.style.left = Math.max(12, Math.min(at.right - d.offsetWidth, innerWidth - d.offsetWidth - 12)) + "px"; d.style.top = (at.bottom + d.offsetHeight + 12 > innerHeight ? Math.max(12, at.top - d.offsetHeight - 6) : at.bottom + 6) + "px"; }
   }
   const pick = (label, list, val, none) => { const s = h("select", { "aria-label": label }, none && h("option", { value: "" }, none), list.map(([v, t]) => h("option", { value: v }, t))); s.value = val || ""; return s; };
@@ -282,10 +289,10 @@
   // ---- search everything ----------------------------------------------------
   function finder() {
     const input = h("input", { type: "search", placeholder: "Search episodes, characters, files, ideas...", "aria-label": "Search everything", autocomplete: "off", enterkeyhint: "go" }), out = h("div", { class: "found" });
-    const KIND = { show: "shows", episode: "episode", character: "character", idea: "idea", shot: "episode", file: "file", prompt: "prompt", task: "todo" }, NAME = { task: "To-do", file: "File", shot: "Shot", show: "Show", episode: "Episode", character: "Character", idea: "Idea", prompt: "Prompt" };
+    const KIND = { show: "shows", episode: "episode", character: "character", idea: "idea", shot: "episode", file: "file", prompt: "prompt", task: "todo", line: "text" }, NAME = { line: "Script line", task: "To-do", file: "File", shot: "Shot", show: "Show", episode: "Episode", character: "Character", idea: "Idea", prompt: "Prompt" };
     const order = Object.keys(KIND);
     let hits = [], on = 0;
-    const text = (d) => ["title", "name", "text", "what", "line", "role", "pitch", "about", "script", "prompt", "notes"].map((k) => d.data[k] || "").join(" ").toLowerCase();
+    const text = (d) => ["title", "name", "by", "text", "what", "line", "role", "pitch", "about", "script", "prompt", "notes"].map((k) => d.data[k] || "").join(" ").toLowerCase();
     const run = (d) => { dlg.close(); setTimeout(() => openAny(doc(d.id)), 90); };
     const paint = () => {
       const q = input.value.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean);
@@ -422,10 +429,19 @@
     if (pin) pin.onchange = () => { player.pause(); pinT.textContent = pin.checked ? `Pinned to ${clock(player.currentTime)}` : "Pin to this moment"; };
     const msgs = h("div", { class: "msgs" });
     const redo = async () => { await sync(true); paint(); };
+    let edit = null;
+    const editor = (c) => {
+      const t = h("textarea", { rows: 1, maxlength: 5000, "aria-label": "Change your comment", value: c.body }), off = () => { edit = null; paint(); };
+      const keep = guard(async () => { if (!t.value.trim()) return; if (t.value.trim() !== c.body) await api(`comment/${c.id}/edit`, { body: t.value }); edit = null; await redo(); });
+      t.onkeydown = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); off(); } else if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(hover:hover)").matches) { e.preventDefault(); keep(); } };
+      setTimeout(() => { t.focus(); t.setSelectionRange(t.value.length, t.value.length); }, 0);
+      return h("div", { class: "stack edit" }, t, h("div", { class: "row" }, btn("Save", keep, "small hot"), btn("Cancel", off, "small")));
+    };
     const paint = () => msgs.replaceChildren(...(comments(id).length ? comments(id).map((c) => h("div", { class: "msg" + (c.done ? " done" : "") + (c.email === S.me.email ? " mine" : "") }, face(c.email), h("div", {}, h("p", { class: "sm muted" }, h("strong", {}, name(c.email)), " " + ago(c.created_at)),
-      c.timecode != null && h("button", { type: "button", class: "link", onclick: () => { if (player) { player.currentTime = c.timecode; player.play(); } } }, "At " + clock(c.timecode)), h("div", { class: "body" }, c.body),
-      h("div", { class: "row acts" }, id !== "chat" && h("button", { type: "button", class: "link", onclick: guard(async () => { await api(`comment/${c.id}/done`, {}); await redo(); }) }, c.done ? "Reopen" : "Mark done"),
-        c.email === S.me.email && h("button", { type: "button", class: "link", onclick: guard(async () => { await api(`comment/${c.id}/delete`, {}); await redo(); }) }, "Delete"))))) : id === "chat" ? [] : [h("p", { class: "muted sm" }, "Nothing said yet. Leave the first note.")]));
+      c.timecode != null && h("button", { type: "button", class: "link", onclick: () => { if (player) { player.currentTime = c.timecode; player.play(); } } }, "At " + clock(c.timecode)), edit === c.id ? editor(c) : h("div", { class: "body" }, c.body, c.edited_at && h("span", { class: "sm muted" }, " (edited)")),
+      edit !== c.id && h("div", { class: "row acts" }, id !== "chat" && h("button", { type: "button", class: "link", onclick: guard(async () => { await api(`comment/${c.id}/done`, {}); await redo(); }) }, c.done ? "Reopen" : "Mark done"),
+        c.email === S.me.email && h("button", { type: "button", class: "link", onclick: () => { edit = c.id; paint(); } }, "Edit"),
+        c.email === S.me.email && h("button", { type: "button", class: "link", onclick: guard(async () => { if (!(await sure("Delete this comment?", "Delete"))) return; await api(`comment/${c.id}/delete`, {}); await redo(); }) }, "Delete"))))) : id === "chat" ? [] : [h("p", { class: "muted sm" }, "Nothing said yet. Leave the first note.")]));
     paint();
     const post = guard(async () => {
       if (!box.value.trim() || go1.disabled) return; go1.disabled = true;
@@ -505,7 +521,7 @@
   const epCard = (e, all, drag) => h("a", { class: "ep", href: "#episode-" + e.id, draggable: drag ? "true" : null, ondragstart: drag && ((ev) => ev.dataTransfer.setData("text/plain", e.id)) }, h("span", { class: "pic" }, epCover(e)), h("strong", {}, title(e)), h("span", { class: "row end nowrap" }, h("span", { class: "sm muted" }, e.data.date && e.data.stage !== "Done" ? `${STAGES[stageNo(e)]}, out ${dateText(e.data.date)}` : STAGES[stageNo(e)]), steps(e)), all && showTag(e.show_id));
   function nextStep(e) {
     const l = shots(e.id), bare = l.filter((s) => !doc(s.data.file)).length;
-    if (!e.data.script) return ["Next: write the script", "script", "Open the script"];
+    if (!scriptOf(e)) return ["Next: write the script", "script", "Open the script"];
     if (!l.length) return ["Next: break the script into shots", "shots", "Open the storyboard"];
     if (bare) return [`${bare} of ${l.length} shots still need a picture or clip`, "shots", "Open the storyboard"];
     return ["Every shot has a picture or clip. Next: edit it together", "files", "Open the files"];
@@ -577,7 +593,7 @@
   };
   async function trashBox() {
     const r = await api("trash");
-    modal("Trash", r.docs.length ? r.docs.map((d) => h("div", { class: "row end nowrap" }, h("span", { class: "grow" }, `${title(d)} (${d.kind === "task" ? "to-do" : d.kind})`), btn("Bring back", guard(async (e) => { const b = e.target; await api(`doc/${d.id}/restore`, {}); b.closest(".row").remove(); }), "small"))) : h("p", {}, "The trash is empty."));
+    modal("Trash", r.docs.length ? r.docs.map((d) => h("div", { class: "row end nowrap" }, h("span", { class: "grow" }, `${title(d)} (${{ task: "to-do", line: "script line" }[d.kind] || d.kind})`), btn("Bring back", guard(async (e) => { const b = e.target; await api(`doc/${d.id}/restore`, {}); b.closest(".row").remove(); }), "small"))) : h("p", {}, "The trash is empty."));
   }
 
   // ---- a show ---------------------------------------------------------------
@@ -618,7 +634,7 @@
   // ---- an episode -------------------------------------------------------------
   function brief(e) {
     const list = shots(e.id), open = comments(e.id).filter((c) => !c.done);
-    return [`EPISODE: ${title(e)}`, doc(e.show_id) && `SHOW: ${title(doc(e.show_id))}`, e.data.pitch && `\nPITCH\n${e.data.pitch}`, `\nCHARACTERS\n${by("character").filter((c) => c.show_id === e.show_id).map((c) => `- ${title(c)}: ${[c.data.role, c.data.about, c.data.voice && "Voice: " + c.data.voice, c.data.prompt && "Look: " + c.data.prompt].filter(Boolean).join(". ")}`).join("\n")}`, e.data.script && `\nSCRIPT\n${e.data.script}`, list.length && `\nSHOTS\n${list.map((s, i) => `${i + 1}. ${s.data.what || ""}${s.data.secs ? ` (${s.data.secs}s)` : ""}${s.data.line ? `\n   Line: ${s.data.line}` : ""}${s.data.prompt ? `\n   Prompt: ${s.data.prompt}` : ""}`).join("\n")}`, open.length && `\nOPEN NOTES\n${open.map((c) => `- ${name(c.email)}: ${c.body}`).join("\n")}`].filter(Boolean).join("\n");
+    return [`EPISODE: ${title(e)}`, doc(e.show_id) && `SHOW: ${title(doc(e.show_id))}`, e.data.pitch && `\nPITCH\n${e.data.pitch}`, `\nCHARACTERS\n${by("character").filter((c) => c.show_id === e.show_id).map((c) => `- ${title(c)}: ${[c.data.role, c.data.about, c.data.voice && "Voice: " + c.data.voice, c.data.prompt && "Look: " + c.data.prompt].filter(Boolean).join(". ")}`).join("\n")}`, scriptOf(e) && `\nSCRIPT\n${scriptOf(e)}`, list.length && `\nSHOTS\n${list.map((s, i) => `${i + 1}. ${s.data.what || ""}${s.data.secs ? ` (${s.data.secs}s)` : ""}${capOf(s) ? `\n   Line: ${capOf(s)}` : ""}${s.data.prompt ? `\n   Prompt: ${s.data.prompt}` : ""}`).join("\n")}`, open.length && `\nOPEN NOTES\n${open.map((c) => `- ${name(c.email)}: ${c.body}`).join("\n")}`].filter(Boolean).join("\n");
   }
   function detailsBox(e) {
     const show = showPick(e.show_id || ""), note = h("span", { class: "saved" }); show.onchange = guard(async () => { await api("doc/" + e.id, { show_id: show.value || null }); note.textContent = "Saved"; });
@@ -627,12 +643,12 @@
   function episodePage(e, tab) {
     const note = h("span", { class: "saved" }), list = shots(e.id), fs = files((f) => f.episode_id === e.id), finals = fs.filter((f) => f.data.type === "episode"), kit = { episode_id: e.id, show_id: e.show_id || "" }, open = comments(e.id).filter((c) => !c.done).length, tasks = by("task").filter((t) => t.episode_id === e.id).sort((a, b) => Number(!!a.data.done) - Number(!!b.data.done));
     const items = [finals.length && ["watch", "Watch"], ["script", "Script"], ["shots", "Storyboard", list.length], ["files", "Files", fs.length], !isWide() && ["talk", "Talk", open + tasks.filter((t) => !t.data.done).length]].filter(Boolean);
-    if (!items.some((x) => x[0] === tab)) tab = finals.length && (e.data.stage === "Done" || !e.data.script) ? "watch" : "script";
+    if (!items.some((x) => x[0] === tab)) tab = finals.length && (e.data.stage === "Done" || !scriptOf(e)) ? "watch" : "script";
     const side = () => [sect("Talk", null, talk(e.id)), sect("To-dos", null, h("div", {}, taskAdd(kit), tasks.map(taskRow)))];
     const rail = () => { const v = VIEW.get("rail", "pics"); return [seg("Beside the board", [["pics", "Pictures"], ["talk", open ? `Talk ${open}` : "Talk"]], v, (x) => VIEW.set("rail", x)), v === "talk" ? side() : picTray(e, kit)]; };
     const body = {
       watch: () => finals.map((f) => h("figure", { class: "player" }, h("video", { src: src(f), controls: true, playsinline: true, preload: "metadata", poster: thumb(f) }), h("figcaption", { class: "row end" }, h("strong", {}, title(f)), btn("Comment on it", () => openFile(f.id), "small")))),
-      script: () => { const box = auto(e, "script", h("textarea", { id: "script", class: "quiet sheet", value: e.data.script || "", placeholder: "Scene 1.\n\nZIP: Hi, ice!", "aria-label": "Script" }), note); return [h("div", { class: "stack" }, h("h3", {}, "Pitch"), quiet(e, "pitch", note, { placeholder: "What happens, and why is it funny?", "aria-label": "Pitch" }, true)), h("div", { class: "stack" }, h("div", { class: "row end" }, h("h3", {}, "Script"), btn([icon("clock"), "Older versions"], older(e, "script", () => box), "small")), box)]; },
+      script: () => scriptPage(e, note),
       shots: () => storyboard(e, list, kit),
       files: () => [h("div", { class: "row end" }, h("p", { class: "muted" }, "Drawings, stills and clips for this episode."), h("div", { class: "row" }, btn([icon("draw"), "Draw"], () => sketch(kit)), btn([icon("plus"), "Add files"], () => upload(kit), "hot"))), grid(fs, none("file", "Nothing here yet. You can drop files anywhere on this page."))],
       talk: side,
@@ -731,7 +747,7 @@
   function frame(s, i, ids) {
     const f = doc(s.data.file), n = comments(s.id).length;
     return h("button", { type: "button", class: "frame", "data-shot": s.id, onclick: () => openShot(s.id, ids) },
-      h("span", { class: "pic" }, still(f) || h("span", { class: "todo" }, icon("file"), "Needs a picture"), i != null && h("b", {}, String(i + 1)), f && isVid(f) && h("i"), h("em", {}, `${s.data.secs || 0}s`)), h("span", { class: "what" }, s.data.what || "Describe this shot"), s.data.line && h("q", {}, s.data.line), h("span", { class: "sm muted meta" }, h("span", { class: "dot2 " + (DOT[s.data.status] || "") }, s.data.status || "To do"), n ? h("span", {}, icon("chat"), n) : null));
+      h("span", { class: "pic" }, still(f) || h("span", { class: "todo" }, icon("file"), "Needs a picture"), i != null && h("b", {}, String(i + 1)), f && isVid(f) && h("i"), h("em", {}, `${s.data.secs || 0}s`)), h("span", { class: "what" }, s.data.what || "Describe this shot"), capOf(s) && h("q", {}, capOf(s)), h("span", { class: "sm muted meta" }, h("span", { class: "dot2 " + (DOT[s.data.status] || "") }, s.data.status || "To do"), n ? h("span", {}, icon("chat"), n) : null));
   }
   /** The pictures you can drag onto the board. */
   function picTray(e, kit, strip) {
@@ -764,13 +780,13 @@
     let i = from, t = 0, last = 0, going = true, raf, aloud = ls.get("aloud") === "1";
     const screen = h("div", { class: "screen" + (e.data.shape === "tall" ? " tallf" : "") }), cap = h("p", { class: "cap" }), bars = list.map((s, n) => h("button", { type: "button", "aria-label": `Shot ${n + 1}`, css: { "flex-grow": Math.max(1, Number(s.data.secs) || 0) }, onclick: () => show(n) }, h("span"))), info = h("span", { class: "sm" });
     const hush = () => { try { speechSynthesis.cancel(); } catch { /* no voices here */ } };
-    const say = (s) => { hush(); if (!aloud || !s.data.line) return; try { speechSynthesis.speak(new SpeechSynthesisUtterance(s.data.line.replace(/(^|\n)\s*[A-Z][A-Z '&]+(\([^)]*\))?:/g, "$1"))); } catch { /* no voices here */ } };
+    const say = (s) => { hush(); if (!aloud || !capOf(s)) return; try { speechSynthesis.speak(new SpeechSynthesisUtterance(capOf(s))); } catch { /* no voices here */ } };
     const show = (n) => {
       i = Math.max(0, Math.min(list.length - 1, n)); t = 0; const s = list[i], f = doc(s.data.file), small = f && thumb(f);
       screen.querySelectorAll("video").forEach((v) => v.pause());
       if (f && isVid(f)) { const v = h("video", { src: src(f), poster: small, playsinline: true }); screen.replaceChildren(v); v.volume = aloud ? 0.25 : 1; if (going) v.play().catch(() => { v.muted = true; v.play().catch(() => {}); }); }
       else screen.replaceChildren(f ? h("img", { src: src(f), alt: "", css: small ? { "background-image": `url("${small}")` } : {} }) : h("div", { class: "card2" }, h("strong", {}, `Shot ${i + 1}`), h("p", {}, s.data.what || "Nothing here yet")));
-      cap.textContent = s.data.line || ""; cap.hidden = !s.data.line; const nx = doc(list[i + 1]?.data.file); if (nx && isImg(nx)) new Image().src = src(nx); say(s); paint();
+      cap.textContent = capOf(s); cap.hidden = !capOf(s); const nx = doc(list[i + 1]?.data.file); if (nx && isImg(nx)) new Image().src = src(nx); say(s); paint();
     };
     const paint = () => { const s = list[i], secs = Number(s.data.secs) || 3; bars.forEach((b, n) => { b.firstChild.style.width = n < i ? "100%" : n > i ? "0" : Math.min(100, (t / secs) * 100) + "%"; }); info.textContent = `Shot ${i + 1} of ${list.length}`; pause.replaceChildren(icon(going ? "pause" : "play")); pause.setAttribute("aria-label", going ? "Pause" : "Play"); };
     const run = (on) => { going = on; const v = screen.querySelector("video"); if (v) on ? v.play().catch(() => {}) : v.pause(); try { on ? speechSynthesis.resume() : speechSynthesis.pause(); } catch { /* fine */ } paint(); };
@@ -790,7 +806,7 @@
       const p = auto(s, "prompt", h("textarea", { class: "tall", "aria-label": "Prompt", value: s.data.prompt || "", rows: 4 }), note);
       return [h("div", { class: "head" }, h("div", { class: "row nowrap" }, nav.prev(), h("h2", {}, i < 0 ? "Set aside" : `Shot ${i + 1}`), i >= 0 && h("span", { class: "muted sm" }, `of ${order.length}`), nav.next()), h("div", { class: "row nowrap" }, note, ibtn("more", "More", (ev) => menu(ev, [i > 0 && ["back", "Move earlier", guard(async () => { await placeShot(s.episode_id, s.id, i - 1); again(); })], i >= 0 && i < order.length - 1 && ["next", "Move later", guard(async () => { await placeShot(s.episode_id, s.id, i + 1); again(); })], i >= 0 ? ["down", "Set aside", guard(async () => { await change([[s.id, { aside: true }]]); nav.dlg.close(); })] : ["plus", "Put back on the board", guard(async () => { await putShot(s.episode_id, s.id, null); again(); })], ["trash", "Remove shot", trashIt(s, () => nav.dlg.close()), "bad"]])), nav.close())),
         h("div", { class: "two even" }, h("div", { class: "stack" }, h("div", { class: "stage" }, f ? (isVid(f) ? h("video", { src: src(f), poster: thumb(f), controls: true, playsinline: true, preload: "metadata" }) : h("button", { type: "button", class: "plain", "aria-label": "Open the picture", onclick: () => openFile(f.id) }, pic(f, { loading: null }) || title(f))) : h("button", { type: "button", class: "plain todo", onclick: swap }, icon("file"), "Add a picture or clip")), f && h("div", {}, btn("Swap it", swap, "small")), seg("Status", Object.keys(DOT).map((x) => [x, x]), s.data.status || "To do", guard(async (v) => { s.data.status = v; await api("doc/" + s.id, { set: { status: v } }); })), ),
-          h("div", { class: "stack fields" }, field("What we see", auto(s, "what", h("textarea", { value: s.data.what || "", rows: 2 }), note)), field("Line", auto(s, "line", h("textarea", { value: s.data.line || "", rows: 1 }), note)), h("div", { class: "stack" }, h("div", { class: "row end" }, h("strong", {}, "Prompt"), btn([icon("copy"), "Copy"], copy(() => p.value), "small")), p), h("div", { css: { width: "120px" } }, field("Seconds", auto(s, "secs", h("input", { type: "number", min: 0, max: 600, inputmode: "numeric", value: s.data.secs ?? "" }), note)))), h("div", { class: "stack" }, h("h3", {}, "Talk"), talk(s.id)))];
+          h("div", { class: "stack fields" }, field("What we see", auto(s, "what", h("textarea", { value: s.data.what || "", rows: 2 }), note)), shotLine(s, note, again), h("div", { class: "stack" }, h("div", { class: "row end" }, h("strong", {}, "Prompt"), btn([icon("copy"), "Copy"], copy(() => p.value), "small")), p), h("div", { css: { width: "120px" } }, field("Seconds", auto(s, "secs", h("input", { type: "number", min: 0, max: 600, inputmode: "numeric", value: s.data.secs ?? "" }), note)))), h("div", { class: "stack" }, h("h3", {}, "Talk"), talk(s.id)))];
     });
   }
 
@@ -805,6 +821,287 @@
       h("div", { class: "two flip" }, h("div", { class: "stack" }, cov ? h("button", { type: "button", class: "portrait", "aria-label": "Open the picture", onclick: () => openFile(cov.id, pics.map((f) => f.id)) }, pic(cov, { loading: null })) : h("span", { class: "portrait" }, blank(c.show_id, "character"))),
         h("div", { class: "stack gap fields" }, h("div", { class: "lines" }, line("Who they are", quiet(c, "role", note, { placeholder: "The grump, the hero...", "aria-label": "Who they are" })), line("Personality, habits, running jokes", quiet(c, "about", note, { placeholder: "What are they like?", "aria-label": "Personality" }, true)), line("How they sound", quiet(c, "voice", note, { placeholder: "High and bouncy, slow and sleepy...", "aria-label": "How they sound" })), line("Look, as a prompt", p, h("div", { class: "row" }, btn([icon("clock"), "Older"], older(c, "prompt", () => p), "small"), btn([icon("copy"), "Copy"], copy(() => p.value), "small hot")))),
           sect("Pictures", h("div", { class: "row" }, btn([icon("draw"), "Draw"], () => sketch(kit), "small"), btn([icon("plus"), "Add"], () => upload(kit), "small hot")), grid(pics, h("p", { class: "muted" }, "Sheets, sketches and test clips go here.")))), sect("Talk", null, talk(c.id)))];
+  }
+
+  // ---- the script: scenes made of lines ---------------------------------------
+  // Every line is its own document, so two people can write at once. `t` is what it is: scene, say, do or pause.
+  const linesOf = (ep) => by("line").filter((l) => l.episode_id === ep).sort((a, b) => (a.data.ord || 0) - (b.data.ord || 0));
+  const plainName = (n) => n.replace(/\s*\([^)]*\)\s*$/, "");
+  const cast = (e) => by("character").filter((c) => c.show_id === e.show_id);
+  const speaker = (l) => (doc(l.data.who) ? plainName(title(doc(l.data.who))) : l.data.by || "");
+  const noAsides = (t) => (t || "").replace(/\s*\([^)]*\)\s*/g, " ").trim();
+  /** What a shot's caption says: its script line if it has one, or its own words. */
+  const capOf = (s) => { const l = doc(s.data.say); return l ? noAsides(l.data.text) : s.data.line || ""; };
+  const words = (t) => noAsides(t).split(/\s+/).filter(Boolean).length;
+  const secsOf = (l) => (l.data.t === "scene" ? 0 : l.data.t === "pause" ? Number(l.data.secs) || 0 : !l.data.text ? 0 : l.data.t === "say" ? 0.5 + words(l.data.text) / 2.6 : Math.min(6, 1.5 + words(l.data.text) / 5));
+  const folded = new Set();
+  const uid = () => crypto.randomUUID().replace(/-/g, "").slice(0, 20);
+
+  /** Scenes in order. Anything before the first scene is notes, and does not count toward the length. */
+  function scenesOf(ep) {
+    const out = [];
+    for (const l of linesOf(ep)) { if (l.data.t === "scene") out.push({ head: l, lines: [] }); else { if (!out.length) out.push({ head: null, lines: [] }); out[out.length - 1].lines.push(l); } }
+    let n = 0; for (const s of out) { s.n = s.head ? ++n : 0; s.secs = s.lines.reduce((a, l) => a + secsOf(l), 0); }
+    return out;
+  }
+  function toText(ep) {
+    let n = 0;
+    return linesOf(ep).map((l) => { const d = l.data; return d.t === "scene" ? `\nSCENE ${++n}.${d.title ? " " + d.title : ""}` : d.t === "say" ? `${(speaker(l) || "SOMEONE").toUpperCase()}${d.how ? ` (${d.how})` : ""}: ${d.text || ""}` : d.t === "pause" ? `(${Number(d.secs) || 0} second pause)` : d.text || ""; }).join("\n").trim();
+  }
+  const scriptOf = (e) => (by("line").some((l) => l.episode_id === e.id) ? toText(e.id) : e.data.script || "");
+
+  /** Reads a normal typed script into scenes and lines. */
+  function parseScript(e, text) {
+    const out = [], used = new Set(linesOf(e.id).map((l) => l.data.who)), nice = (n) => n.toLowerCase().replace(/(^|[\s'-])\S/g, (c) => c.toUpperCase());
+    const who = (n) => { const m = cast(e).filter((c) => plainName(title(c)).toLowerCase() === n.toLowerCase()); return (m.find((c) => used.has(c.id)) || m.find((c) => title(c).toLowerCase() === n.toLowerCase()) || m[0])?.id || ""; };
+    const one = (line) => {
+      let m;
+      if ((m = line.match(/^(?:#+\s*)?scene\s*\d*\s*[.:)-]?\s*(.*)$/i)) && /^(#+\s*)?scene\b/i.test(line)) { const rest = m[1].trim(), body = /^[A-Z][A-Z0-9 .'&-]*(\([^)]*\))?\s*:/.test(rest) || rest.length > 48 || /[.!?]\s+\S/.test(rest); out.push({ t: "scene", title: body ? "" : rest.replace(/\.$/, "") }); if (body && rest) one(rest); return; }
+      if (/^(INT|EXT)[. ]/.test(line)) { out.push({ t: "scene", title: line }); return; }
+      if (/^[([]?[^)\]]*\bpause\b[^)\]]*[)\]]?$/i.test(line) && line.length < 60 && /^[([]/.test(line)) { out.push({ t: "pause", secs: Number(line.match(/\d+(\.\d+)?/)?.[0]) || 2 }); return; }
+      if ((m = line.match(/^([A-Z][A-Z0-9 .'&-]{0,28}?)\s*(?:\(([^)]*)\))?\s*:\s*(.*)$/))) { out.push({ t: "say", by: nice(m[1]), who: who(m[1]), text: m[3], ...(m[2] ? { how: m[2] } : {}) }); return; }
+      out.push({ t: "do", text: line });
+    };
+    for (const line of text.replace(/\r/g, "").split("\n").map((x) => x.trim()).filter(Boolean)) one(line);
+    return out;
+  }
+
+  /** Change many lines in one go. Shows it at once, saves it as one step, and can be undone. */
+  async function bulkLines(ep, ops, canUndo = true) {
+    await flush();
+    const { add: more = [], set = [], trash = [], back = [] } = ops;
+    if (canUndo) {
+      const inv = { trash: more.map((x) => x.id), back: trash, set: set.map(({ id, set: v }) => ({ id, set: Object.fromEntries(Object.keys(v).map((k) => [k, doc(id)?.data[k] ?? null])) })) };
+      undo.push(() => bulkLines(ep, inv, false)); if (undo.length > 30) undo.shift();
+    }
+    for (const x of set) { const d = doc(x.id); if (d) Object.assign(d.data, x.set); }
+    const e = doc(ep), t = Date.now();
+    for (const x of more) S.docs.push({ id: x.id, kind: "line", episode_id: ep, show_id: e?.show_id, data: { ...x.data }, created_by: S.me.email, created_at: t, updated_at: t });
+    const gone = new Set(trash); if (gone.size) { S.docs = S.docs.filter((d) => !gone.has(d.id)); gone.forEach((id) => fresh.delete(id)); }
+    draw();
+    try { await Promise.all([...made.values()]); await api("bulk", { episode_id: ep, add: more, set, trash, back }); } finally { await sync(true); }
+  }
+  /** Order numbers for a run of things placed in front of `before` (or last). */
+  function orders(rest, before, n) {
+    const i = before ? rest.findIndex((l) => l.id === before) : rest.length, a = rest[i - 1]?.data.ord, b = rest[i]?.data.ord;
+    const at = Array.from({ length: n }, (_, k) => (a == null && b == null ? k + 1 : a == null ? b - n + k : b == null ? a + 1 + k : a + ((b - a) * (k + 1)) / (n + 1)));
+    if (at.every((v, k) => Number.isFinite(v) && v !== a && v !== b && (!k || v > at[k - 1]))) return [at, []];
+    return [at.map((_, k) => i + 1 + k), rest.map((l, k) => ({ id: l.id, set: { ord: k < i ? k + 1 : k + 1 + n } }))];
+  }
+  async function addLines(e, before, list) {
+    const [at, rest] = orders(linesOf(e.id), before, list.length), more = list.map((data, k) => ({ id: uid(), data: { ...data, ord: at[k] } }));
+    await bulkLines(e.id, { add: more, set: rest }); return more.map((x) => x.id);
+  }
+  const lineAfter = (ep, id) => { const l = linesOf(ep); return l[l.findIndex((x) => x.id === id) + 1]?.id || null; };
+  const setLine = (l, set) => bulkLines(l.episode_id, { set: [{ id: l.id, set }] });
+  const rowOf = (id) => app.querySelector(`[data-line="${id}"]`);
+  function showLine(id) { const s = scenesOf(doc(id)?.episode_id).find((x) => x.lines.some((l) => l.id === id)); if (s?.head && folded.delete(s.head.id)) draw(); const r = rowOf(id); if (!r) return; r.scrollIntoView({ block: "center" }); r.classList.add("flash"); setTimeout(() => r.classList.remove("flash"), 1600); }
+  function focusLine(id, end = true) { const t = rowOf(id)?.querySelector("textarea,input"); if (!t) return; t.focus(); if (t.setSelectionRange && t.type !== "number") { const p = end ? t.value.length : 0; t.setSelectionRange(p, p); } }
+
+  /** Scripts written before this editor are sorted into lines the first time they are opened. The original is kept. */
+  const sorting = new Set();
+  async function sortScript(e) {
+    if (sorting.has(e.id)) return; sorting.add(e.id);
+    try {
+      const add = parseScript(e, e.data.script).map((data, i) => ({ id: `${e.id}-l${i + 1}`, data: { ...data, ord: i + 1 } })), heads = add.filter((x) => x.data.t === "scene"), list = shots(e.id), set = [];
+      const norm = (t) => noAsides(t).toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (heads.length === list.length) list.forEach((s, i) => {
+        const a = add.indexOf(heads[i]), b = heads[i + 1] ? add.indexOf(heads[i + 1]) : add.length, c = norm(s.data.line);
+        const hit = c && add.slice(a, b).find((x) => { const t = norm(x.data.text); return x.data.t === "say" && t && (t.includes(c) || c.includes(t)); });
+        set.push({ id: s.id, set: { scene: heads[i].id, ...(hit ? { say: hit.id } : {}) } });
+      });
+      await api("bulk", { episode_id: e.id, add, set, quiet: true }); await api("doc/" + e.id, { set: { split: true } }); await sync(true);
+    } catch (x) { toast(x.message); setTimeout(() => sorting.delete(e.id), 5000); }
+  }
+  /** Puts a whole typed script in place. Lines that did not change keep their notes, versions and shots. */
+  async function useText(e, text) {
+    const old = linesOf(e.id), was = toText(e.id), want = parseScript(e, text), key = (d) => [d.t, (d.by || "").toLowerCase(), d.title || "", d.text || "", d.secs || ""].join("|"), left = new Set(old), keep = new Array(want.length), oldKey = (l) => key({ ...l.data, by: speaker(l) });
+    want.forEach((d, i) => { const k = key({ ...d, by: d.who ? plainName(title(doc(d.who))) : d.by }); for (const l of left) if (oldKey(l) === k) { keep[i] = l; left.delete(l); break; } });
+    const bag = (t) => new Set((t || "").toLowerCase().split(/\W+/).filter(Boolean));
+    want.forEach((d, i) => { if (keep[i]) return; const a = bag(d.text || d.title); let best = null, top = 0.5; for (const l of left) { if (l.data.t !== d.t) continue; const b = bag(l.data.text || l.data.title), same = [...a].filter((w) => b.has(w)).length / Math.max(1, a.size, b.size); if (same > top) { top = same; best = l; } } if (best) { keep[i] = best; left.delete(best); } });
+    const set = [], add = [];
+    want.forEach((d, i) => { const data = { ...d, ord: i + 1 }, l = keep[i]; if (!l) return add.push({ id: uid(), data }); if (l.data.who && speaker(l).toLowerCase() === (d.who ? plainName(title(doc(d.who))) : d.by || "").toLowerCase()) delete data.who; if (l.data.how && !d.how) data.how = null; const diff = Object.fromEntries(Object.entries(data).filter(([k, v]) => (l.data[k] ?? null) !== v)); if (Object.keys(diff).length) set.push({ id: l.id, set: diff }); });
+    if (was) await api(`doc/${e.id}/keep`, { field: "script", value: was });
+    if (!e.data.split) await api("doc/" + e.id, { set: { split: true } });
+    await bulkLines(e.id, { add, set, trash: [...left].map((l) => l.id) });
+  }
+  function textBox(e) {
+    const t = h("textarea", { class: "plaintext", value: toText(e.id), "aria-label": "The whole script", placeholder: "SCENE 1. The suitcase shakes\nMist puffs out.\nSMUDGE: Uh oh.\n(2 second pause)" });
+    const d = modal("Plain text", [h("p", { class: "sm muted" }, "Paste or type the whole script. SCENE 1 starts a scene, ZIP: is someone talking, (3 second pause) is a pause, and anything else is action."), t, h("div", { class: "row" }, btn("Use this script", guard(async () => { const v = t.value; d.close(); if (v.trim() !== toText(e.id).trim()) { await useText(e, v); toast("Done. The one before is under Older versions."); } }), "hot"), btn([icon("copy"), "Copy it"], copy(() => t.value)))], { cls: "wide" });
+  }
+  const oldScripts = (e) => guard(async () => {
+    await flush(); const r = await api(`versions/${e.id}?field=script`), list = [...r.versions.map((v) => [`${name(v.email)}, ${new Date(v.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`, v.value]), ...(e.data.script ? [["The script as it was first written", e.data.script]] : [])];
+    const m = modal("Older versions", [h("p", { class: "sm muted" }, "Whole scripts, saved each time one is replaced. To see one line's older wording, open that line's menu."), ...(list.length ? list.map(([when, v]) => h("div", { class: "box" }, h("div", { class: "row end" }, h("strong", {}, when), btn("Bring back", guard(async () => { m.close(); await useText(e, v); toast("Brought back. The newer one is saved here too."); }), "small")), h("div", { class: "pre" }, v))) : [h("p", {}, "None yet.")])]);
+  });
+
+  /** Enter makes the next line right away, without waiting for the server. */
+  function typeNext(e, l, data) {
+    const all = linesOf(e.id), before = lineAfter(e.id, l.id), [[ord], rest] = orders(all, before, 1), id = uid(), t = Date.now();
+    rest.forEach((x) => { doc(x.id).data.ord = x.set.ord; });
+    const d = { id, kind: "line", episode_id: e.id, show_id: e.show_id, data: { ...data, ord }, created_by: S.me.email, created_at: t, updated_at: t };
+    S.docs.push(d); fresh.set(id, d);
+    const first = made.get(l.id), body = { episode_id: e.id, add: [{ id, data: { ...d.data } }], set: rest };
+    const post = () => api("bulk", body).catch(async (x) => { toast(x.message); await new Promise((r) => setTimeout(r, 5000)); return post(); });
+    made.set(id, Promise.resolve(first).then(post).then(() => { made.delete(id); }));
+    undo.push(() => bulkLines(e.id, { trash: [id] }, false)); if (undo.length > 30) undo.shift();
+    return d;
+  }
+  const faceOf = (l) => { const c = doc(l.data.who), p = c && charPic(c); return h("span", { class: "face2" }, p || h("b", {}, (speaker(l) || "?").slice(0, 1).toUpperCase())); };
+  function pickSpeaker(ev, e, l) {
+    const used = new Set(linesOf(e.id).map((x) => x.data.who)), list = cast(e).sort((a, b) => Number(used.has(b.id)) - Number(used.has(a.id))), names = list.map((c) => plainName(title(c)));
+    const to = (who, by) => async () => {
+      // Picking another look for the same character changes all of their lines.
+      const same = who && doc(l.data.who) && who !== l.data.who && plainName(title(doc(who))) === speaker(l) ? linesOf(e.id).filter((x) => x.data.who === l.data.who) : [l];
+      await bulkLines(e.id, { set: same.map((x) => ({ id: x.id, set: { who, by, t: "say" } })) }); focusLine(l.id); if (same.length > 1) toast(`Changed ${same.length} of their lines`);
+    };
+    menu(ev, [...list.map((c, i) => [h("span", { class: "face2" }, charPic(c) || h("b", {}, names[i].slice(0, 1))), names.indexOf(names[i]) !== names.lastIndexOf(names[i]) ? title(c) : names[i], guard(to(c.id, names[i]))]), ["people", "Everyone", guard(to("", "All"))], ["voice", "Narrator", guard(to("", "Narrator"))], ["plus", "Someone else", () => { const i = h("input", { maxlength: 40, placeholder: "Name" }), d = modal("Who is talking?", h("form", { class: "stack", onsubmit: guard(async (x) => { x.preventDefault(); const n = i.value.trim(); if (!n) return; d.close(); await to("", n)(); }) }, i, h("button", { class: "btn hot" }, "Save")), { light: true }); i.focus(); }]]);
+  }
+  const noteBox = (l, what) => modal(what, [l.data.text && h("p", { class: "quote" }, l.data.text), talk(l.id)]);
+
+  function lineRow(e, l, note) {
+    const d = l.data, t = d.t === "say" || d.t === "pause" ? d.t : "do", n = comments(l.id).filter((c) => !c.done).length;
+    const gone = guard(async () => { await bulkLines(e.id, { trash: [l.id] }); });
+    const below = (data) => guard(async () => { const [id] = await addLines(e, lineAfter(e.id, l.id), [data]); focusLine(id); });
+    const tools = h("div", { class: "tools" }, n ? h("button", { type: "button", class: "notes2", "aria-label": count(n, "note"), title: count(n, "note"), onclick: () => noteBox(l, "Notes on this line") }, icon("chat"), String(n)) : null,
+      ibtn("more", "Line options", (ev) => menu(ev, [["chat", n ? `Notes (${n})` : "Leave a note", () => noteBox(l, "Notes on this line")], t === "say" && ["draw", d.how ? "Change how they say it" : "Add how they say it", () => { const i = h("input", { maxlength: 80, value: d.how || "", placeholder: "singing, whispering, to camera..." }), m = modal("How do they say it?", h("form", { class: "stack", onsubmit: guard(async (x) => { x.preventDefault(); m.close(); await setLine(l, { how: i.value.trim() || null }); }) }, i, h("button", { class: "btn hot" }, "Save")), { light: true }); i.focus(); }],
+        t !== "say" && t !== "pause" && ["voice", "Make it someone talking", guard(() => setLine(l, { t: "say", by: "", who: "" }))], t === "say" && ["action", "Make it action", guard(() => setLine(l, { t: "do" }))], ["plus", "Add a line below", below({ t: "say", text: "", ...guessWho(e, l) })], ["clock", "Add a pause below", below({ t: "pause", secs: 2 })], t !== "pause" && ["undo", "Older wording", () => older(l, "text", () => rowOf(l.id).querySelector("textarea"))()], ["voice", "Table read from here", () => tableRead(e, l.id)], ["trash", "Delete line", gone, "bad"]])));
+    const grab = h("span", { class: "grab", "data-grab": l.id, title: "Drag to move" }, icon("grip"));
+    if (t === "pause") return h("div", { class: "ln pause", "data-line": l.id }, grab, h("span", { class: "who" }, h("span", { class: "face2" }, icon("clock")), "Pause"), h("label", { class: "row nowrap" }, auto(l, "secs", h("input", { type: "number", min: 0, max: 120, step: "0.5", inputmode: "decimal", value: d.secs ?? "", "aria-label": "Seconds" }), note), "seconds"), tools);
+    const box = h("textarea", { class: "quiet", rows: 1, value: d.text || "", placeholder: t === "say" ? "What do they say?" : "What happens?", "aria-label": t === "say" ? `${speaker(l) || "Someone"} says` : "Action", enterkeyhint: "next" });
+    const whoEl = (x) => h("button", { type: "button", class: "who", title: "Change who is talking", onclick: (ev) => pickSpeaker(ev, e, doc(l.id) || l) }, faceOf(x), h("span", {}, speaker(x) || "Who?", x.data.how && h("small", {}, x.data.how)));
+    const row = h("div", { class: `ln ${t}`, "data-line": l.id }, grab, t === "say" ? whoEl(l) : h("span", { class: "who" }, h("span", { class: "face2" }, icon("action")), h("span", { class: "kind" }, scenesOf(e.id).find((x) => x.lines.some((q) => q.id === l.id))?.head ? "Action" : "Note")), box, tools);
+    box.addEventListener("keydown", (k) => {
+      const rows = () => [...app.querySelectorAll(".script [data-line]")], hop = (by) => { const r = rows(), x = r[r.indexOf(row) + by]?.querySelector("textarea,input"); if (x) { k.preventDefault(); x.focus(); if (x.type !== "number") { const p = by < 0 ? x.value.length : 0; x.setSelectionRange(p, p); } } };
+      if (k.key === "Enter" && !k.shiftKey && !k.isComposing) {
+        k.preventDefault(); if (!box.value.trim()) return;
+        const tail = box.value.slice(box.selectionEnd).trimStart(), split = tail && box.selectionStart > 0;
+        if (split) { box.value = box.value.slice(0, box.selectionStart).trimEnd(); box.dispatchEvent(new Event("input", { bubbles: true })); }
+        const cur = doc(l.id) || l, nl = typeNext(e, cur, split ? { t, text: tail, ...(t === "say" ? { who: cur.data.who || "", by: cur.data.by || "" } : {}) } : { t: "say", text: "", ...guessWho(e, cur) }), el = lineRow(e, nl, note);
+        row.after(el); const b = el.querySelector("textarea"); if (!canGrow) fit(b); b.focus(); b.setSelectionRange(0, 0);
+      } else if (k.key === "Backspace" && !box.value) {
+        k.preventDefault(); const r = rows(), p = r[r.indexOf(row) - 1]?.querySelector("textarea");
+        saves.delete(l.id + "text"); S.docs = S.docs.filter((x) => x.id !== l.id); const was = made.get(l.id); fresh.delete(l.id); row.remove(); if (p) { p.focus(); p.setSelectionRange(p.value.length, p.value.length); }
+        guard(async () => { await was; await api("bulk", { episode_id: e.id, trash: [l.id] }); })(); undo.push(() => bulkLines(e.id, { back: [l.id] }, false));
+      } else if (k.key === "ArrowUp" && box.selectionEnd === 0) hop(-1); else if (k.key === "ArrowDown" && box.selectionStart === box.value.length) hop(1);
+    });
+    // Typing "zip:" at the start of a line picks who is talking.
+    box.addEventListener("input", () => {
+      const m = box.value.match(/^([A-Za-z][\w' ]{0,24}):\s/); if (!m) return; const c = parseScript(e, m[1].toUpperCase() + ": x")[0], known = c?.who || /^(all|everyone|narrator)$/i.test(m[1]); if (!known) return;
+      // In place, without redrawing, so fast typing is never interrupted.
+      const d = doc(l.id) || l, set = { t: "say", who: c.who || "", by: /^everyone$/i.test(m[1]) ? "All" : c.by }; for (const x of new Set([d, l])) Object.assign(x.data, set);
+      box.value = box.value.slice(m[0].length); row.className = "ln say"; row.replaceChild(whoEl(d), row.children[1]);
+      guard(async () => { await made.get(l.id); await api("doc/" + l.id, { set }); })();
+    });
+    box.addEventListener("paste", guard(async (p) => { const text = p.clipboardData?.getData("text/plain") || ""; if (text.split("\n").filter((x) => x.trim()).length < 2) return; p.preventDefault(); const list = parseScript(e, text), empty = !box.value.trim(); await addLines(e, lineAfter(e.id, l.id), list); if (empty) await bulkLines(e.id, { trash: [l.id] }, false); toast(`Added ${count(list.length, "line")}`); }));
+    return auto(l, "text", box, note) && row;
+  }
+  /** In a conversation the next line is usually the other person's. */
+  function guessWho(e, l) {
+    const all = linesOf(e.id), i = all.findIndex((x) => x.id === l.id), back = [];
+    for (let k = i; k >= 0 && all[k].data.t !== "scene"; k--) if (all[k].data.t === "say") back.push(all[k]);
+    const last = back[0], other = back.find((x) => speaker(x) !== speaker(last)); const x = l.data.t === "say" ? other || last : last; return x ? { who: x.data.who || "", by: x.data.by || speaker(x) } : { who: "", by: "" };
+  }
+
+  function sceneBox(e, s, note) {
+    const head = s.head, shut = head && folded.has(head.id), pics = head ? shots(e.id).filter((x) => x.data.scene === head.id) : [], ids = shots(e.id).map((x) => x.id), n = head ? comments(head.id).filter((c) => !c.done).length : 0, all = scenesOf(e.id), after = all[all.indexOf(all.find((x) => x.head?.id === head?.id)) + 1]?.head?.id || null;
+    const put = (data) => guard(async () => { const [id] = await addLines(e, after, [data]); focusLine(id); }), last = s.lines[s.lines.length - 1] || head;
+    const adders = h("div", { class: "row adders" }, btn([icon("plus"), "Line"], put({ t: "say", text: "", ...(last ? guessWho(e, last) : { who: "", by: "" }) }), "small"), btn([icon("action"), "Action"], put({ t: "do", text: "" }), "small"), btn([icon("clock"), "Pause"], put({ t: "pause", secs: 2 }), "small"));
+    const top = head ? h("div", { class: "schead", "data-line": head.id, "data-head": "" }, h("span", { class: "grab", "data-grab": head.id, title: "Drag to move the whole scene" }, icon("grip")), ibtn("next", shut ? "Open this scene" : "Fold this scene", () => { if (!folded.delete(head.id)) folded.add(head.id); draw(); }, "caret", { "aria-expanded": String(!shut) }), h("b", {}, `Scene ${s.n}`), h("div", { class: "grow" }, quiet(head, "title", note, { class: "quiet big", placeholder: "Name this scene", "aria-label": `Name of scene ${s.n}` })), h("span", { class: "sm muted secs" }, s.secs ? `${Math.round(s.secs)}s` : ""), n ? h("button", { type: "button", class: "notes2", "aria-label": count(n, "note"), onclick: () => noteBox(head, `Notes on scene ${s.n}`) }, icon("chat"), String(n)) : null,
+      ibtn("more", "Scene options", (ev) => menu(ev, [["chat", n ? `Notes (${n})` : "Leave a note", () => noteBox(head, `Notes on scene ${s.n}`)], ["file", pics.length ? "Choose its shots" : "Choose its shots", () => pickShots(e, head, s.n)], ["plus", pics.length ? "Make another shot for it" : "Make a shot for it", guard(async () => { await shotFor(e, s); toast("Added to the storyboard"); })], ["episode", "Add a scene below", guard(async () => { const [id] = await addLines(e, after, [{ t: "scene", title: "" }]); focusLine(id); })], ["voice", "Table read from here", () => tableRead(e, head.id)], ["trash", "Delete scene and its lines", guard(async () => { await bulkLines(e.id, { trash: [head.id, ...s.lines.map((l) => l.id)] }); toast("Deleted. Undo brings it back."); }), "bad"]]))) : h("div", { class: "schead" }, h("b", {}, "Notes"), h("span", { class: "sm muted" }, "Not counted in the length"));
+    return h("section", { class: "scene" + (shut ? " shut" : ""), "data-scene": head?.id || "" }, top, shut ? h("p", { class: "sm muted peek" }, count(s.lines.length, "line")) : h("div", { class: "scbody" }, h("div", { class: "lns" }, s.lines.map((l) => lineRow(e, l, note)), adders), pics.length ? h("div", { class: "scpics" }, pics.map((x) => h("button", { type: "button", "aria-label": `Open shot ${ids.indexOf(x.id) + 1}`, onclick: () => openShot(x.id, ids) }, h("span", { class: "pic" }, pic(doc(x.data.file)) || h("span", { class: "todo" }, icon("file"), "Needs a picture"), h("b", {}, String(ids.indexOf(x.id) + 1)))))) : null));
+  }
+  function pickShots(e, head, n) {
+    const list = shots(e.id), on = new Set(list.filter((s) => s.data.scene === head.id).map((s) => s.id));
+    if (!list.length) return toast("There are no shots yet. Make one from the scene's menu.");
+    const d = modal(`Shots for scene ${n}`, [h("p", { class: "sm muted" }, "Tick the shots that belong to this scene."), h("div", { class: "grid small" }, list.map((s, i) => { const b = h("button", { type: "button", class: "tile choose", "aria-pressed": String(on.has(s.id)), onclick: () => { if (!on.delete(s.id)) on.add(s.id); b.setAttribute("aria-pressed", String(on.has(s.id))); } }, h("span", { class: "pic" }, pic(doc(s.data.file)) || icon("file")), h("span", { class: "sm" }, `${i + 1}. ${s.data.what || "Shot"}`)); return b; })), h("div", {}, btn("Save", guard(async () => { const set = list.filter((s) => on.has(s.id) !== (s.data.scene === head.id)).map((s) => ({ id: s.id, set: { scene: on.has(s.id) ? head.id : null } })); d.close(); if (set.length) await bulkLines(e.id, { set }); }), "hot"))], { cls: "wide" });
+  }
+  /** A new shot for a scene, placed after the shots of the scenes before it. */
+  async function shotFor(e, s) {
+    const heads = scenesOf(e.id).filter((x) => x.head).map((x) => x.head.id), at = heads.indexOf(s.head.id), list = shots(e.id), prev = list.filter((x) => heads.indexOf(x.data.scene) >= 0 && heads.indexOf(x.data.scene) <= at).pop(), say = s.lines.find((l) => l.data.t === "say" && l.data.text), act2 = s.lines.find((l) => l.data.t === "do" && l.data.text);
+    const next = prev ? list[list.indexOf(prev) + 1]?.id : list.find((x) => heads.indexOf(x.data.scene) > at)?.id;
+    return makeShot(e, next || null, { scene: s.head.id, what: act2?.data.text || s.head.data.title || "", secs: Math.max(3, Math.round(s.secs)), ...(say ? { say: say.id, line: noAsides(say.data.text) } : {}) });
+  }
+  /** The Line box in the shot window. It can be a line of the script, and then changing it here changes the script. */
+  function shotLine(s, note, again) {
+    const all = scenesOf(s.episode_id), mine = all.filter((x) => x.head && x.head.id === s.data.scene), pool = (mine.length ? mine : all).flatMap((x) => x.lines).filter((l) => l.data.t === "say" && l.data.text), l = doc(s.data.say); if (l && !pool.includes(l)) pool.unshift(l);
+    const pickL = pool.length ? pick("Which script line", pool.map((x) => [x.id, `${speaker(x) || "Someone"}: ${x.data.text}`.slice(0, 90)]), l ? l.id : "", "Not from the script") : null;
+    if (pickL) pickL.onchange = guard(async () => { await flush(); const x = doc(pickL.value); await api("doc/" + s.id, { set: { say: pickL.value, ...(x ? { line: noAsides(x.data.text) } : {}) } }); await sync(true); again(); });
+    return h("div", { class: "stack" }, field(l ? `Line, ${speaker(l) || "someone"} (also changes the script)` : "Line", l ? auto(l, "text", h("textarea", { value: l.data.text || "", rows: 1 }), note) : auto(s, "line", h("textarea", { value: s.data.line || "", rows: 1 }), note)), pickL);
+  }
+
+  /** Moving lines and whole scenes by their handle, with a mouse or a finger. */
+  function lineDrag(root, e) {
+    root.addEventListener("pointerdown", (ev) => {
+      const g = ev.target.closest("[data-grab]"); if (!g || ev.button || dragging) return; ev.preventDefault(); document.activeElement?.blur?.();
+      const id = g.dataset.grab, l = doc(id); if (!l) return; const whole = l.data.t === "scene", block = whole ? scenesOf(e.id).find((s) => s.head?.id === id) : null, moving = whole ? [l, ...block.lines] : [l], y0 = ev.clientY; let x = ev.clientX, y = y0, on = false, ghost, drop, raf;
+      const clear = () => root.querySelectorAll(".m-before,.m-after").forEach((n) => n.classList.remove("m-before", "m-after"));
+      const aim = () => {
+        clear(); drop = undefined;
+        const cells = [...root.querySelectorAll(whole ? '.scene:not([data-scene=""])' : "[data-line]")]; if (!cells.length) return;
+        const far = (r) => Math.max(r.top - y, 0, y - r.bottom), cell = cells.reduce((a, c) => (far(c.getBoundingClientRect()) < far(a.getBoundingClientRect()) ? c : a)), r = cell.getBoundingClientRect(), first = y < r.top + r.height / 2;
+        if (whole) { const i = cells.indexOf(cell); drop = first ? cell.dataset.scene : cells[i + 1]?.dataset.scene || null; cell.classList.add(first ? "m-before" : "m-after"); }
+        else if (cell.dataset.head != null) { const s = scenesOf(e.id), i = s.findIndex((q) => q.head?.id === cell.dataset.line); drop = folded.has(cell.dataset.line) ? s[i + 1]?.head?.id || null : lineAfter(e.id, cell.dataset.line); cell.classList.add("m-after"); }
+        else { drop = first ? cell.dataset.line : lineAfter(e.id, cell.dataset.line); cell.classList.add(first ? "m-before" : "m-after"); }
+      };
+      const tick = () => { const up = 90 - y, down = y - (innerHeight - (innerWidth < 900 ? 130 : 70)); if (up > 0) scrollBy(0, -Math.min(16, up / 3)); else if (down > 0) scrollBy(0, Math.min(16, down / 3)); if (up > 0 || down > 0) aim(); raf = requestAnimationFrame(tick); };
+      const lift = () => {
+        on = dragging = true; document.body.classList.add("grabbing");
+        if (whole) { const r = g.getBoundingClientRect().top; root.classList.add("sorting"); scrollBy(0, g.getBoundingClientRect().top - r); }
+        root.querySelectorAll(whole ? ".scene" : "[data-line]").forEach((n) => { if ((whole ? n.dataset.scene : n.dataset.line) === id) n.classList.add("lifted"); });
+        ghost = h("div", { class: "ghost lineghost" }, whole ? `Scene ${block.n}. ${l.data.title || ""}` : `${l.data.t === "say" ? speaker(l) + ": " : ""}${l.data.t === "pause" ? "Pause" : l.data.text || ""}`); document.body.append(ghost); navigator.vibrate?.(12); raf = requestAnimationFrame(tick);
+      };
+      const move = (m) => { if (m.pointerId !== ev.pointerId) return; x = m.clientX; y = m.clientY; if (!on) { if (Math.abs(y - y0) < 5) return; lift(); } ghost.style.transform = `translate(${Math.min(x + 14, innerWidth - 240)}px,${y - 20}px)`; aim(); };
+      const end = () => { cancelAnimationFrame(raf); clear(); ghost?.remove(); root.classList.remove("sorting"); root.querySelectorAll(".lifted").forEach((n) => n.classList.remove("lifted")); document.body.classList.remove("grabbing"); removeEventListener("pointermove", move); removeEventListener("pointerup", done); removeEventListener("pointercancel", stop); removeEventListener("keydown", key); dragging = false; };
+      const stop = () => { drop = undefined; end(); }, key = (k) => { if (k.key === "Escape") stop(); };
+      const done = guard(async (u) => {
+        if (u.pointerId !== ev.pointerId) return; const to = drop, was = on; end(); if (!was || to === undefined) return;
+        const mine = new Set(moving.map((q) => q.id)); let before = to; const flat = linesOf(e.id); if (before && mine.has(before)) { if (whole) return; before = lineAfter(e.id, id); }
+        const i = flat.findIndex((q) => q.id === moving[moving.length - 1].id); if ((flat[i + 1]?.id || null) === (before || null)) return;
+        const [at, rest] = orders(flat.filter((q) => !mine.has(q.id)), before, moving.length); await bulkLines(e.id, { set: [...rest, ...moving.map((q, k) => ({ id: q.id, set: { ord: at[k] } }))] });
+      });
+      addEventListener("pointermove", move); addEventListener("pointerup", done); addEventListener("pointercancel", stop); addEventListener("keydown", key);
+    });
+    return root;
+  }
+
+  /** Reads the script out loud, a different voice for each character, following along on the page. */
+  function tableRead(e, from) {
+    reading?.(); folded.clear(); draw();
+    const all = linesOf(e.id), firstScene = all.findIndex((l) => l.data.t === "scene"), start = from ? all.findIndex((l) => l.id === from) : Math.max(0, firstScene), list = all.slice(start).filter((l) => l.data.t === "pause" || l.data.text);
+    if (!list.length) return toast("Nothing to read yet.");
+    let i = -1, timer, wait = null, off = false, held = false, acts = ls.get("readacts") !== "0"; const synth = window.speechSynthesis, people = [...new Set(list.filter((l) => l.data.t === "say").map(speaker))];
+    const voices = () => (synth?.getVoices() || []).filter((v) => /^en/i.test(v.lang) && !/novelty|bells|bad news|good news|bubbles|cellos|organ|trinoids|whisper|zarvox|wobble|jester|boing|albert|superstar/i.test(v.name));
+    const PITCH = [1.35, 0.7, 1.6, 0.9, 0.5, 1.15, 1.8], RATE = [1.08, 0.9, 1.02, 0.82, 1.12, 1];
+    const where = h("span", { class: "grow sm" }), hold = ibtn("pause", "Pause", () => { held = !held; hold.replaceChildren(icon(held ? "play" : "pause")); hold.setAttribute("aria-label", held ? "Go on" : "Pause"); if (held) { clearTimeout(timer); wait = null; synth?.cancel(); } else { i--; next(); } });
+    const both = h("button", { type: "button", class: "btn small", "aria-pressed": String(acts), onclick: () => { acts = !acts; ls.set("readacts", acts ? "1" : "0"); both.setAttribute("aria-pressed", String(acts)); } }, "Read the action too");
+    const bar = h("div", { class: "reader", role: "region", "aria-label": "Table read" }, hold, where, both, ibtn("close", "Stop reading", () => stop()));
+    const mark = (id) => { app.querySelectorAll(".now").forEach((n) => n.classList.remove("now")); const r = id && rowOf(id); if (r) { r.classList.add("now"); const b = r.getBoundingClientRect(); if (b.top < 120 || b.bottom > innerHeight - 190) r.scrollIntoView({ block: "center", behavior: "smooth" }); } };
+    const stop = () => { if (off) return; off = true; clearTimeout(timer); wait = null; synth?.cancel(); mark(null); bar.remove(); reading = null; if (stale) draw(); };
+    const next = () => {
+      if (off || held) return; clearTimeout(timer); i++; if (i >= list.length) return stop();
+      const l = doc(list[i].id); if (!l) return next(); const d = l.data; mark(l.id); where.textContent = d.t === "say" ? `${speaker(l) || "Someone"} is talking` : d.t === "pause" ? "Pause" : "Action";
+      if (d.t === "pause") { timer = setTimeout(next, (Number(d.secs) || 1) * 1000); return; }
+      const vs = voices(), quietly = d.t === "do" && !acts;
+      if (quietly || !vs.length) { timer = setTimeout(next, quietly ? 900 : secsOf(l) * 1000); return; }
+      const say = d.t === "say", p = people.indexOf(speaker(l)), u = new SpeechSynthesisUtterance(noAsides(d.text) || d.text); u.voice = say ? vs[(p + 1) % vs.length] : vs[0]; u.lang = u.voice.lang; u.pitch = say ? PITCH[p % PITCH.length] : 1; u.rate = say ? RATE[p % RATE.length] : 1.05;
+      const me = (wait = {}), go2 = () => { if (wait === me) { wait = null; timer = setTimeout(next, 180); } }; u.onend = go2; u.onerror = go2; synth.speak(u); timer = setTimeout(() => { if (wait === me) { synth.cancel(); go2(); } }, secsOf(l) * 2500 + 5000);
+    };
+    reading = stop; document.body.append(bar); synth?.getVoices(); if (voices().length || !synth) next(); else setTimeout(next, 700);
+  }
+
+  function scriptPage(e, note) {
+    const pitch = h("div", { class: "stack" }, h("h3", {}, "Pitch"), quiet(e, "pitch", note, { placeholder: "What happens, and why is it funny?", "aria-label": "Pitch" }, true)), list = linesOf(e.id);
+    if (!list.length && e.data.script && !e.data.split) { sortScript(e); return [pitch, h("p", { class: "muted" }, "Sorting your script into scenes...")]; }
+    const startOver = guard(async () => { const ids = await addLines(e, null, [{ t: "scene", title: "" }, { t: "say", text: "", who: "", by: "" }]); focusLine(ids[0]); });
+    const more = (ev) => menu(ev, [["clock", "Older versions", oldScripts(e)], ["copy", "Copy the script", copy(() => toText(e.id))]]);
+    if (!list.length) return [pitch, none("episode", "No script yet. Start with a scene, or paste one you already have.", "Start the first scene", startOver), h("div", { class: "row mid" }, btn([icon("text"), "Paste a script"], () => textBox(e)), e.data.script || e.data.split ? btn([icon("clock"), "Older versions"], oldScripts(e)) : null)];
+    const sc = scenesOf(e.id), heads = sc.filter((s) => s.head), secs = heads.length ? heads.reduce((a, s) => a + s.secs, 0) : sc[0].secs, has = new Set(shots(e.id).map((s) => s.data.scene)), bare = heads.filter((s) => !has.has(s.head.id)), allShut = heads.length && heads.every((s) => folded.has(s.head.id));
+    const back = h("button", { type: "button", class: "btn small", disabled: !undo.length, "aria-label": "Undo the last change", onclick: guard(async () => { const f = undo.pop(); if (f) await f(); }) }, icon("undo"), isWide() ? "Undo" : "");
+    const root = h("div", { class: "script stack" }, h("div", { class: "row end" }, h("div", { class: "row" }, btn([icon("voice"), "Table read"], () => tableRead(e), "hot"), back, btn([icon("text"), "Plain text"], () => textBox(e), "small")), h("div", { class: "row" }, heads.length > 1 && btn(allShut ? "Open all" : "Fold all", () => { if (allShut) folded.clear(); else heads.forEach((s) => folded.add(s.head.id)); draw(); }, "small"), ibtn("more", "Script options", more))),
+      h("p", { class: "muted sm" }, `${count(heads.length, "scene")}, about ${clock(Math.round(secs))} long. Press Enter for the next line. Drag the dots to move things.`),
+      sc.map((s) => sceneBox(e, s, note)),
+      h("div", { class: "row" }, btn([icon("plus"), "Add a scene"], guard(async () => { const [id] = await addLines(e, null, [{ t: "scene", title: "" }]); focusLine(id); }), "hot"), bare.length ? btn([icon("file"), bare.length === heads.length ? "Make a storyboard from this script" : `Make shots for ${count(bare.length, "scene")} without one`], guard(async () => { for (const s of bare) await shotFor(e, scenesOf(e.id).find((x) => x.head?.id === s.head.id)); toast(`Added ${count(bare.length, "shot")} to the storyboard`); })) : null));
+    return [pitch, lineDrag(root, e)];
   }
 
   /** Loads a JSON file of shows, characters, episodes and links to finished files. Safe to run twice. */
@@ -852,6 +1149,7 @@
     stale = false;
     const hash = location.hash.slice(1) || "home", r = route();
     if (r.key !== "home") newsFrom = null;
+    if (reading && hash !== lastHash) reading();
     if (lastHash && lastHash.split("/")[0] !== hash.split("/")[0]) undo.length = 0;
     let out;
     if (r.key === "file") { const f = doc(r.id); out = showPage(doc(f?.show_id), "files"); if (hash !== lastHash) setTimeout(() => openFile(r.id), 0); }
@@ -880,6 +1178,7 @@
   function grow(root) { if (!canGrow) root.querySelectorAll("textarea").forEach(fit); }
   if (!canGrow) { document.addEventListener("input", (e) => { if (e.target.tagName === "TEXTAREA") fit(e.target); }); new MutationObserver((l) => l.forEach((m) => m.addedNodes.forEach((n) => n.nodeType === 1 && n.closest?.("dialog") && setTimeout(() => grow(n), 0)))).observe(document.body, { childList: true, subtree: true }); }
   addEventListener("hashchange", moved);
+  addEventListener("beforeunload", (e) => { if (made.size) e.preventDefault(); });
   // Drop files anywhere on the page to add them.
   const hasFiles = (e) => e.dataTransfer?.types?.includes("Files");
   addEventListener("dragover", (e) => { if (hasFiles(e)) { e.preventDefault(); document.body.classList.add("dropping"); } });

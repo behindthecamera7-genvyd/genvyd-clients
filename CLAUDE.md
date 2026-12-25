@@ -13,7 +13,7 @@ Client review portal for Genvyd. Separate from the marketing site (`genvyd-websi
   token, so only the Worker can read it. The Worker proxies media with Range support.
 - `public/`: plain HTML, CSS, JS. No build step. Hash routing.
 - `migrations/`: D1 schema. `npm run deploy` applies migrations then deploys.
-  0002 campaigns, 0003 item_tags, 0004 notify_state, 0005 files/views/email_alerts, 0006 members.welcomed_at, 0007 hidden, 0008 copy_items/copy_campaigns, 0009 rebuilds item_status to allow the 'rejected' (No) status, 0010 copy_items.ad_path/source + copy_imports, 0011 file_ids/file_renames + comments.parent_id, 0012 copy_items.card, 0013 campaign_summaries + campaign_events (append only), 0014 campaign_summaries.covered, 0015 results_views, 0016 invoices + portal_settings, 0017 invoices.stripe_* + stripe_state, 0018 files.held/released_at/released_by. All keep existing data.
+  0002 campaigns, 0003 item_tags, 0004 notify_state, 0005 files/views/email_alerts, 0006 members.welcomed_at, 0007 hidden, 0008 copy_items/copy_campaigns, 0009 rebuilds item_status to allow the 'rejected' (No) status, 0010 copy_items.ad_path/source + copy_imports, 0011 file_ids/file_renames + comments.parent_id, 0012 copy_items.card, 0013 campaign_summaries + campaign_events (append only), 0014 campaign_summaries.covered, 0015 results_views, 0016 invoices + portal_settings, 0017 invoices.stripe_* + stripe_state, 0018 files.held/released_at/released_by, 0019 and 0020 Workhouse. All keep existing data.
 
 ## Roles
 
@@ -455,6 +455,14 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   into Set aside (`data.aside`, left out of `shots()`). `change()` keeps an Undo stack for the open episode. Order is
   `data.ord`, a number between its neighbours (`slot()`). `playThrough()` plays it like a rough cut using `secs`.
   Episode `data.shape` is `wide` or `tall`.
+- Script (`scriptPage()`): scenes made of lines. Each line is its own doc (kind `line`, `data.t` = scene / say / do /
+  pause, `who` = character id, `by` = name, `how`, `secs`, `ord`), so two people can type at once. A scene is a `scene`
+  line plus everything until the next one. `POST /api/work/bulk` {episode_id, add, set, trash, back} saves many at once
+  (json_each, few statements). Old `data.script` text is sorted by `sortScript()` on first open and never changed after
+  (`data.split`). `parseScript()` / `toText()` go to and from plain text; `scriptOf(e)` is the script as text. Shots point at
+  a scene (`data.scene`) and a line (`data.say`), so captions (`capOf()`) follow the script. `fresh` / `made` hold lines typed
+  here that the server may not have yet. `tableRead()` uses the browser's voices.
+- Comments can be edited by their author (`comment/:id/edit`, `edited_at`, migration 0020).
 - `work_rev` goes up on every change; open pages poll `state?rev=` every 12 seconds.
 - This repo is public: never commit scripts, characters, pictures or people's emails here. Content is loaded
   with a starter pack file (`{ app: "workhouse-starter", docs, files, covers }`), safe to load twice.
