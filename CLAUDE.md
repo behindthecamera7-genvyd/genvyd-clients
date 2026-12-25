@@ -462,6 +462,12 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   (`data.split`). `parseScript()` / `toText()` go to and from plain text; `scriptOf(e)` is the script as text. Shots point at
   a scene (`data.scene`) and a line (`data.say`), so captions (`capOf()`) follow the script. `fresh` / `made` hold lines typed
   here that the server may not have yet. `tableRead()` uses the browser's voices.
+- Every list tab (episodes, characters, files, ideas, prompts) uses `listTools()`: search, kind buttons, filter pickers
+  (favorites by person, stage, episode, added by...), and sorting (`SORTS`, remembered per tab). Favorites are the hearts (`work_votes`).
+  Episodes have a kind, `data.type` = episode / intro / short (`ekind()` guesses from the title when it is not set).
+- Versions (`stackOf()`): files in the same episode named "X", "X v2", "X v3" fold into one tile showing the newest, like the portal.
+  "New version" uploads "<name> vN" and sets `data.stack` (id of the first one) and `data.ver`; `data.solo` keeps a file out. Likes and
+  comments stay on each version; a like on any version counts for the favorites filter. `newest()` folds a list, `playerFor()` has the switch.
 - Comments can be edited by their author (`comment/:id/edit`, `edited_at`, migration 0020).
 - `work_rev` goes up on every change; open pages poll `state?rev=` every 12 seconds.
 - This repo is public: never commit scripts, characters, pictures or people's emails here. Content is loaded

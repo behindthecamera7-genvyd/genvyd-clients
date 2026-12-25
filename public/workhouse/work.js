@@ -6,7 +6,7 @@
   let S = { rev: 0, docs: [], comments: [], votes: [], log: [], members: [], me: null };
   const drafts = new Map(); // unsent comments survive a refresh of the page contents
   const STAGES = ["Idea", "Script", "Art", "Clips", "Edit", "Done"];
-  const TYPES = { concept: "Concept art", character: "Character", set: "Place or set", shot: "Shot still", clip: "Clip", episode: "Finished episode", audio: "Sound or music", other: "Other" };
+  const TYPES = { concept: "Concept art", character: "Character", set: "Place or set", shot: "Shot still", clip: "Clip", episode: "Finished episode", intro: "Intro or theme song", audio: "Sound or music", other: "Other" };
   const COLORS = [["#ff8a00", "#1f1235"], ["#2447e0", "#ffffff"], ["#ff3d8b", "#1f1235"], ["#7c3aed", "#ffffff"], ["#00b8a9", "#1f1235"], ["#ffd21f", "#1f1235"]];
   const ls = { get: (k) => { try { return localStorage.getItem("wh-" + k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem("wh-" + k, v); } catch { /* private mode */ } } };
 
@@ -56,6 +56,48 @@
   const src = (f) => `/api/work/media/${f.id}`;
   const thumb = (f) => (f.data.thumb ? src(f) + "?thumb=1" : isImg(f) ? src(f) : null);
   const files = (fn) => by("file").filter(fn).sort((a, b) => b.created_at - a.created_at);
+  const nat = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
+
+  // ---- versions and kinds ---------------------------------------------------
+  // Same idea as the client portal: "Hero", "Hero v2" and "Hero v3" in the same episode are one thing with three
+  // versions. "New version" also ties a file to the others by hand (data.stack, data.ver), so any name works.
+  const VER = /(?:^|[\s_\-.(\[])(?:v|ver|version|rev)\s*\.?\s*(\d{1,3})(?=$|[\s_\-.)\]])/i;
+  const plain = (n) => n.replace(VER, " ").replace(/\s{2,}/g, " ").trim() || n;
+  const verIn = (n) => Number(n.match(VER)?.[1]) || 1;
+  let stackMap = null;
+  function stackOf(f) {
+    if (!stackMap) {
+      const up = new Map(), root = (x) => { while (up.has(x)) x = up.get(x); return x; }, join = (a, b) => { a = root(a); b = root(b); if (a !== b) up.set(a, b); };
+      const all = by("file").sort((a, b) => a.created_at - b.created_at), lead = new Map();
+      for (const x of all) {
+        if (x.data.solo) continue;
+        join("f:" + x.id, x.id);
+        if (x.data.stack) { join("f:" + x.id, String(x.data.stack)); continue; }
+        const n = title(x), key = [x.show_id, x.episode_id, (x.data.mime || "").split("/")[0], plain(n).toLowerCase().replace(/[\s_\-.]+/g, " ")].join("|"), l = lead.get(key);
+        // Two files with the same name and no version number are two different files, so they stay apart.
+        if (!l) lead.set(key, { id: x.id, vers: new Set([verIn(n)]) }); else if (!l.vers.has(verIn(n))) { l.vers.add(verIn(n)); join("f:" + x.id, "f:" + l.id); }
+      }
+      const sets = new Map(); stackMap = new Map();
+      for (const x of all) { const k = root("f:" + x.id); if (!sets.has(k)) sets.set(k, []); sets.get(k).push(x); }
+      for (const g of sets.values()) {
+        const v = (x) => Number(x.data.ver) || verIn(title(x)); g.sort((a, b) => v(a) - v(b) || a.created_at - b.created_at);
+        const tidy = new Set(g.map(v)).size === g.length, st = { list: g, last: g[g.length - 1], no: (x) => (tidy ? v(x) : g.indexOf(x) + 1) };
+        g.forEach((x) => stackMap.set(x.id, st));
+      }
+    }
+    return stackMap.get(f.id) || { list: [f], last: f, no: () => 1 };
+  }
+  /** One entry for each thing, its newest version, in the order given. */
+  const newest = (list) => [...new Set(list.map((f) => stackOf(f).last))];
+  const verTag = (st) => st.list.length > 1 && h("span", { class: "ver" }, `v${st.no(st.last)}, ${st.list.length} versions`);
+  const newVersion = (f, then) => { const st = stackOf(f), n = Math.max(...st.list.map(st.no)) + 1; chooseFiles({ show_id: f.show_id, episode_id: f.episode_id, character: f.data.character, as: `${plain(title(st.last))} v${n}`, keep: { type: f.data.type || "other", stack: st.list[0].id, ver: n }, then }); };
+  const EKIND = { episode: "Episode", intro: "Intro", short: "Short" };
+  const ekind = (e) => (EKIND[e.data.type] ? e.data.type : /\b(intros?|theme songs?|title ideas|opening)\b/i.test(title(e)) ? "intro" : "episode");
+  const isFinal = (f) => f.data.type === "episode" || f.data.type === "intro";
+  const fkind = (f) => (f.data.type === "episode" && doc(f.episode_id) && ekind(doc(f.episode_id)) === "intro" ? "intro" : TYPES[f.data.type] ? f.data.type : "other");
+  const videos = (e) => newest(files((f) => f.episode_id === e.id && isFinal(f))).sort((a, b) => nat(title(a), title(b)));
+  /** Who likes it. A like on any version counts for the whole stack. */
+  const fans = (d) => new Set((d.kind === "file" ? stackOf(d).list : [d]).flatMap((x) => votes(x.id)).map((v) => v.email));
   const shots = (ep) => by("shot").filter((s) => s.episode_id === ep && !s.data.aside).sort((a, b) => (a.data.ord || 0) - (b.data.ord || 0));
   const size = (n) => (n > 1e9 ? (n / 1e9).toFixed(1) + " GB" : n > 1e6 ? Math.round(n / 1e6) + " MB" : Math.max(1, Math.round((n || 0) / 1e3)) + " KB");
   const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -78,7 +120,7 @@
       const first = !S.me;
       S = d.same ? { ...S, ...d } : d;
       if (!d.same) for (const [id, x] of fresh) { if (doc(id)) { if (!made.has(id)) fresh.delete(id); } else S.docs.push(x); }
-      head();
+      stackMap = null; head();
       if (!d.same) { if (first || force || !typing()) draw(); else stale = true; }
     } finally { busy = false; }
   }
@@ -259,6 +301,7 @@
     const inputs = fields.map(([k, label, big]) => field(label, (els[k] = h(big ? "textarea" : "input", { maxlength: big ? 50000 : 200, value: preset.data?.[k] || "" }))));
     const show = kind !== "show" && showPick(preset.show_id);
     const ep = kind === "task" && epPick(preset.episode_id);
+    const sort = kind === "episode" && pick("Kind", Object.entries(EKIND), preset.data?.type || "episode");
     const who = kind === "task" && pick("Who", S.members.map((m) => [m.email, m.name]), "", "Anyone");
     const due = kind === "task" && h("input", { type: "date" });
     const d = modal(head, h("form", { class: "stack", onsubmit: guard(async (e) => {
@@ -266,13 +309,13 @@
       const data = { ...preset.data };
       for (const k in els) data[k] = els[k].value.trim();
       if (!(data.title || data.name)) { toast("Give it a name first."); return; }
-      if (kind === "episode") data.stage = data.stage || "Idea";
+      if (kind === "episode") Object.assign(data, { stage: data.stage || "Idea", type: sort.value });
       if (kind === "task") Object.assign(data, { who: who.value, due: due.value, done: false });
       const save = d.querySelector("form > .hot"); save.disabled = true;
       let r; try { r = await api("doc", { kind, data, show_id: show ? show.value : null, episode_id: ep ? ep.value : null }); } finally { save.disabled = false; }
       await sync(true); await preset.then?.(r.id);
       if (["episode", "character", "show"].includes(kind)) go(`${kind}-${r.id}`); else { d.close(); toast("Added"); }
-    }) }, inputs, h("div", { class: "row" }, show && by("show").length ? h("div", { class: "grow" }, field("Show", show)) : null, ep && h("div", { class: "grow" }, field("Episode", ep)), who && h("div", { class: "grow" }, field("Who", who)), due && h("div", { class: "grow" }, field("Due", due))), h("button", { class: "btn hot" }, "Save")));
+    }) }, inputs, h("div", { class: "row" }, sort && h("div", { class: "grow" }, field("Kind", sort)), show && by("show").length ? h("div", { class: "grow" }, field("Show", show)) : null, ep && h("div", { class: "grow" }, field("Episode", ep)), who && h("div", { class: "grow" }, field("Who", who)), due && h("div", { class: "grow" }, field("Due", due))), h("button", { class: "btn hot" }, "Save")));
     inputs[0].lastChild.focus();
   }
   function addMenu() {
@@ -370,7 +413,7 @@
     for (let q; (q = queue.find((x) => x.state === "wait")); ) {
       q.state = "going";
       try {
-        const p = q.preset, id = await sendFile(q.file, { show_id: p.show_id || null, episode_id: p.episode_id || null, title: q.file.name.replace(/\.[^.]+$/, ""), data: { type: p.type && (p.type !== "shot" || !/^video/.test(q.file.type)) ? p.type : guess(q.file), character: p.character || "" } }, (v) => { q.p = v; if (q.bar) q.bar.value = v; });
+        const p = q.preset, id = await sendFile(q.file, { show_id: p.show_id || null, episode_id: p.episode_id || null, title: p.as || q.file.name.replace(/\.[^.]+$/, ""), data: { type: p.type && (p.type !== "shot" || !/^video/.test(q.file.type)) ? p.type : guess(q.file), character: p.character || "", ...p.keep } }, (v) => { q.p = v; if (q.bar) q.bar.value = v; });
         q.p = 1; q.state = "done"; await p.then?.(id); sync().catch(() => {});
       } catch (e) { q.state = "bad"; q.msg = e.message; }
       paintTray();
@@ -379,6 +422,8 @@
     if (queue.every((q) => q.state === "done")) setTimeout(() => { if (queue.every((q) => q.state === "done")) { queue.length = 0; paintTray(); } }, 4000);
   }
   addEventListener("beforeunload", (e) => { if (sending) e.preventDefault(); });
+  // When a computer's sound output is stuck, a video with sound sits at 0:00 forever. Say so, since it looks like a broken video.
+  document.addEventListener("playing", (e) => { const v = e.target, t = v.currentTime; if (v.muted) return; setTimeout(() => { if (!v.paused && !v.muted && v.isConnected && v.readyState > 2 && Math.abs(v.currentTime - t) < 0.05) toast("The sound on this computer looks stuck, so the video can't start. Mute it to watch, or restart your browser."); }, 3500); }, true);
   function chooseFiles(preset) { const i = h("input", { type: "file", multiple: preset.then ? null : true }); i.onchange = () => send([...i.files], preset); i.click(); }
   /** On a show, episode or character page it goes straight there. Anywhere else, ask which show. */
   function upload(preset = {}, list) {
@@ -472,17 +517,17 @@
   }
 
   function tile(f, ids) {
-    const n = comments(f.id).length, v = votes(f.id).length, t = pic(f);
-    return h("button", { type: "button", class: "tile", onclick: () => openFile(f.id, ids) }, h("span", { class: "pic" }, t || h("b", {}, (f.data.path || "").split(".").pop().toUpperCase().slice(0, 5)), isVid(f) && h("i", { "aria-label": "Video" })), h("strong", {}, title(f)), h("span", { class: "sm muted meta" }, TYPES[f.data.type] || "File", v ? h("span", {}, icon("heart"), v) : null, n ? h("span", {}, icon("chat"), n) : null));
+    const n = comments(f.id).length, v = fans(f).size, t = pic(f), st = stackOf(f), mine = fans(f).has(S.me.email);
+    return h("button", { type: "button", class: "tile", onclick: () => openFile(f.id, ids) }, h("span", { class: "pic" }, t || h("b", {}, (f.data.path || "").split(".").pop().toUpperCase().slice(0, 5)), isVid(f) && h("i", { "aria-label": "Video" }), st.last === f && verTag(st)), h("strong", {}, title(f)), h("span", { class: "sm muted meta" }, TYPES[fkind(f)], v ? h("span", { class: mine ? "mine" : "" }, icon("heart"), v) : null, n ? h("span", {}, icon("chat"), n) : null));
   }
-  const grid = (list, none) => { const ids = list.map((f) => f.id); return list.length ? h("div", { class: "grid" }, list.map((f) => tile(f, ids))) : none; };
+  const grid = (list, none, every) => { if (!every) list = newest(list); const ids = list.map((f) => f.id); return list.length ? h("div", { class: "grid" }, list.map((f) => tile(f, ids))) : none; };
 
   /** Turns a window into one you can page through with arrows, keys or a swipe. */
   function pager(cls, label, ids, id, render) {
-    const body = h("div", { class: "pager" }), d = modal(label, body, { bare: true, cls });
+    ids = [...ids]; const body = h("div", { class: "pager" }), d = modal(label, body, { bare: true, cls });
     let at = Math.max(0, ids.indexOf(id));
     const to = guard(async (n) => { if (n < 0 || n >= ids.length) return; d.querySelectorAll("video,audio").forEach((v) => v.pause()); await flush(); at = n; paint(); });
-    const nav = { prev: () => ibtn("back", "Previous", () => to(at - 1), "", { disabled: at === 0 }), next: () => ibtn("next", "Next", () => to(at + 1), "", { disabled: at >= ids.length - 1 }), close: () => ibtn("close", "Close", () => d.close()), where: () => (ids.length > 1 ? `${at + 1} of ${ids.length}` : ""), dlg: d };
+    const nav = { prev: () => ibtn("back", "Previous", () => to(at - 1), "", { disabled: at === 0 }), next: () => ibtn("next", "Next", () => to(at + 1), "", { disabled: at >= ids.length - 1 }), close: () => ibtn("close", "Close", () => d.close()), swap: (x) => { d.querySelectorAll("video,audio").forEach((v) => v.pause()); ids[at] = x; paint(); }, where: () => (ids.length > 1 ? `${at + 1} of ${ids.length}` : ""), dlg: d };
     const paint = () => { const x = doc(ids[at]); if (!x) return d.close(); body.replaceChildren(...render(x, nav, paint)); body.scrollTop = 0; };
     d.addEventListener("keydown", (e) => { if (/^(INPUT|TEXTAREA|SELECT|VIDEO|AUDIO)$/.test(e.target.tagName)) return; if (e.key === "ArrowRight") to(at + 1); if (e.key === "ArrowLeft") to(at - 1); });
     let x0 = null; body.addEventListener("touchstart", (e) => { x0 = e.touches.length === 1 && e.target.closest(".stage") && !e.target.closest("video") ? e.touches[0].clientX : null; }, { passive: true });
@@ -498,19 +543,24 @@
       const set = (el, body) => { el.onchange = guard(async () => { await api("doc/" + f.id, body(el.value)); await sync(true); note.textContent = "Saved"; }); };
       set(type, (v) => ({ set: { type: v } })); set(show, (v) => ({ show_id: v || null })); set(ep, (v) => ({ episode_id: v || null })); set(ch, (v) => ({ set: { character: v } }));
       const cover = (d, label) => d && small && ["star", label, guard(async () => { await api("doc/" + d.id, { set: { cover: f.id } }); await sync(true); toast("Cover changed"); })];
+      const st = stackOf(f), others = st.list.filter((x) => x !== f && comments(x.id).length), again2 = async () => { await sync(true); stackMap = null; again(); };
+      const versions = h("div", { class: "vers" }, st.list.length > 1 && h("div", { class: "row" }, seg("Version", st.list.map((x) => [x.id, `v${st.no(x)}`]).reverse(), f.id, (x) => flush().then(() => nav.swap(x))), st.last !== f && h("span", { class: "sm" }, "This is an older version.")), others.length ? h("p", { class: "sm muted" }, "Notes on other versions: ", others.map((x) => h("button", { type: "button", class: "link", onclick: () => nav.swap(x.id) }, `v${st.no(x)} has ${comments(x.id).length}`)).flatMap((b, i) => (i ? [", ", b] : [b]))) : null,
+        h("div", {}, btn([icon("plus"), "New version"], () => newVersion(f, guard(async (id) => { await sync(true); stackMap = null; if (document.contains(versions)) nav.swap(id); toast(`Added as v${stackOf(doc(id) || f).no(doc(id) || f)}`); })), "small")));
+      const versionMenu = [["file", "Make it a version of...", () => chooseFile("Which one is this a new version of?", async (id) => { const to = stackOf(doc(id)); if (to.list.includes(f)) return toast("They are already together."); await api("doc/" + f.id, { set: { stack: to.list[0].id, ver: Math.max(...to.list.map(to.no)) + 1, solo: false } }); if (!to.list[0].data.stack && to.list[0].data.solo) await api("doc/" + to.list[0].id, { set: { solo: false } }); await again2(); toast("Now they are versions of one thing"); }, { show_id: f.show_id, only: f.id })],
+        st.list.length > 1 && ["close", "Take it out of these versions", guard(async () => { await api("doc/" + f.id, { set: { stack: "", ver: null, solo: true } }); await again2(); toast("It stands on its own now"); })]];
       const prompt = quiet(f, "prompt", note, { placeholder: "Paste the prompt that made it" }, true);
       return [h("div", { class: "stage" }, media, nav.close(), h("div", { class: "arrows" }, nav.prev(), nav.next())),
-        h("div", { class: "side" }, h("div", { class: "row end nowrap" }, h("span", { class: "sm muted" }, nav.where()), h("div", { class: "row nowrap" }, heart(f), h("a", { class: "ibtn", href: src(f) + "?download=1", download: "", "aria-label": "Download", title: "Download" }, icon("down")), ibtn("more", "More", (e) => menu(e, [isImg(f) && ["draw", "Draw on top", () => sketch({}, f)], cover(doc(f.episode_id), "Use as episode cover"), cover(doc(f.data.character), "Use as character picture"), cover(doc(f.show_id), "Use as show cover"), ["trash", "Move to trash", trashIt(f, () => again()), "bad"]])), nav.close())),
-          h("div", {}, quiet(f, "name", note, { class: "quiet big", "aria-label": "Name" }), h("p", { class: "sm muted" }, `${TYPES[f.data.type] || "File"} from ${name(f.created_by)}, ${ago(f.created_at)}, ${size(f.data.size)} `, note)),
+        h("div", { class: "side" }, h("div", { class: "row end nowrap" }, h("span", { class: "sm muted" }, nav.where()), h("div", { class: "row nowrap" }, heart(f), h("a", { class: "ibtn", href: src(f) + "?download=1", download: "", "aria-label": "Download", title: "Download" }, icon("down")), ibtn("more", "More", (e) => menu(e, [isImg(f) && ["draw", "Draw on top", () => sketch({}, f)], cover(doc(f.episode_id), "Use as episode cover"), cover(doc(f.data.character), "Use as character picture"), cover(doc(f.show_id), "Use as show cover"), ...versionMenu, ["trash", "Move to trash", trashIt(f, () => again()), "bad"]])), nav.close())),
+          h("div", {}, quiet(f, f.data.title ? "title" : "name", note, { class: "quiet big", "aria-label": "Name" }), h("p", { class: "sm muted" }, `${TYPES[f.data.type] || "File"} from ${name(f.created_by)}, ${ago(f.created_at)}, ${size(f.data.size)} `, note)), versions,
           talk(f.id, isVid(f) || isAud(f) ? player : null),
           h("details", { open: !!f.data.prompt }, h("summary", {}, "Prompt"), h("div", { class: "stack" }, prompt, btn([icon("copy"), "Copy prompt"], copy(() => prompt.value), "small"))),
           h("details", {}, h("summary", {}, "Where it belongs"), h("div", { class: "stack" }, field("Kind", type), field("Show", show), field("Episode", ep), field("Character", ch))))];
     });
   }
   function chooseFile(heading, then, preset) {
-    const all = files((f) => isImg(f) || isVid(f)), near = all.filter((f) => f.episode_id && f.episode_id === preset.episode_id), rest = all.filter((f) => !near.includes(f) && (!preset.show_id || f.show_id === preset.show_id)), other = all.filter((f) => !near.includes(f) && !rest.includes(f));
+    const all = files((f) => (isImg(f) || isVid(f)) && f.id !== preset.only), near = all.filter((f) => f.episode_id && f.episode_id === preset.episode_id), rest = all.filter((f) => !near.includes(f) && (!preset.show_id || f.show_id === preset.show_id)), other = all.filter((f) => !near.includes(f) && !rest.includes(f));
     const cells = (l) => h("div", { class: "grid small" }, l.map((f) => { const n = tile(f).cloneNode(true); n.onclick = guard(async () => { await then(f.id); d.close(); }); return n; }));
-    const d = modal(heading, [h("div", { class: "row" }, btn([icon("file"), "Upload new"], () => { d.close(); chooseFiles({ ...preset, then }); }, "hot"), btn([icon("draw"), "Draw it"], () => { d.close(); sketch({ ...preset, then }); })), near.length ? [h("h3", {}, "From this episode"), cells(near)] : null, rest.length ? [near.length ? h("h3", {}, "From this show") : null, cells(rest)] : null, other.length ? h("details", {}, h("summary", {}, "From other shows"), cells(other)) : null, !all.length && h("p", { class: "muted" }, "No pictures yet.")], { cls: "wide" });
+    const d = modal(heading, [!preset.only && h("div", { class: "row" }, btn([icon("file"), "Upload new"], () => { d.close(); chooseFiles({ ...preset, then }); }, "hot"), btn([icon("draw"), "Draw it"], () => { d.close(); sketch({ ...preset, then }); })), near.length ? [h("h3", {}, "From this episode"), cells(near)] : null, rest.length ? [near.length ? h("h3", {}, "From this show") : null, cells(rest)] : null, other.length ? h("details", {}, h("summary", {}, "From other shows"), cells(other)) : null, !all.length && h("p", { class: "muted" }, "No pictures yet.")], { cls: "wide" });
   }
 
   // ---- lists ----------------------------------------------------------------
@@ -518,7 +568,46 @@
   const stageNo = (e) => Math.max(0, STAGES.indexOf(e.data.stage || "Idea"));
   const steps = (e) => h("span", { class: "steps", role: "img", "aria-label": `Stage: ${STAGES[stageNo(e)]}` }, STAGES.map((_, i) => h("i", { class: i <= stageNo(e) ? "on" : "" })));
   const epCover = (e) => pic(doc(e.data.cover) || files((f) => f.episode_id === e.id && f.data.thumb)[0]) || blank(e.show_id);
-  const epCard = (e, all, drag) => h("a", { class: "ep", href: "#episode-" + e.id, draggable: drag ? "true" : null, ondragstart: drag && ((ev) => ev.dataTransfer.setData("text/plain", e.id)) }, h("span", { class: "pic" }, epCover(e)), h("strong", {}, title(e)), h("span", { class: "row end nowrap" }, h("span", { class: "sm muted" }, e.data.date && e.data.stage !== "Done" ? `${STAGES[stageNo(e)]}, out ${dateText(e.data.date)}` : STAGES[stageNo(e)]), steps(e)), all && showTag(e.show_id));
+  /** A card with a heart on its picture. The heart sits beside the link, not inside it. */
+  const card = (d, href, picture, props = {}, ...kids) => h("div", { class: "ep", ...props }, h("a", { href, draggable: props.draggable ? "false" : null }, picture, h("strong", {}, title(d))), heart(d, "onpic"), kids);
+  function epCard(e, all, drag) {
+    const v = videos(e), st = v.length === 1 && stackOf(v[0]), k = ekind(e);
+    return card(e, "#episode-" + e.id, h("span", { class: "pic" }, epCover(e), st && st.list.length > 1 ? verTag(st) : v.length > 1 ? h("span", { class: "ver" }, `${v.length} videos`) : null), drag ? { draggable: "true", ondragstart: (ev) => ev.dataTransfer.setData("text/plain", e.id) } : {}, h("span", { class: "row end nowrap" }, h("span", { class: "sm muted" }, (k === "episode" ? "" : EKIND[k] + ", ") + (e.data.date && e.data.stage !== "Done" ? `${STAGES[stageNo(e)]}, out ${dateText(e.data.date)}` : STAGES[stageNo(e)])), steps(e)), all && showTag(e.show_id));
+  }
+  // ---- search, filter and sort, the same on every list ----------------------
+  const picks = new Map(); // what is picked on each list, until the page is reloaded
+  const SORTS = {
+    changed: ["Recently changed", (a, b) => Math.floor(b.updated_at / 6e5) - Math.floor(a.updated_at / 6e5) || nat(title(a), title(b))], newest: ["Newest first", (a, b) => Math.floor(b.created_at / 6e4) - Math.floor(a.created_at / 6e4) || nat(title(a), title(b))], oldest: ["Oldest first", (a, b) => a.created_at - b.created_at], name: ["Name, A to Z", (a, b) => nat(title(a), title(b))],
+    liked: ["Most liked", (a, b) => fans(b).size - fans(a).size || b.created_at - a.created_at], talk: ["Most talked about", (a, b) => comments(b.id).length - comments(a.id).length || b.updated_at - a.updated_at], stage: ["Furthest along", (a, b) => stageNo(b) - stageNo(a) || b.updated_at - a.updated_at], date: ["Release date", (a, b) => (a.data.date || "9").localeCompare(b.data.date || "9") || nat(title(a), title(b))],
+  };
+  /** list: everything on this page. o.kinds: [value, label] buttons, o.kind(d). o.more: [key, label, choices, test]. o.sorts: names from SORTS, first is the usual one. */
+  function listTools(key, list, o) {
+    const st = picks.get(key) || {}; picks.set(key, st);
+    const savedSort = ls.get("sort-" + o.tab), sort = () => (o.sorts.includes(st.sort) ? st.sort : o.sorts.includes(savedSort) ? savedSort : o.sorts[0]);
+    const words = o.text || ((d) => [title(d), d.data.text, d.data.pitch, d.data.prompt, d.data.about, d.data.role, d.data.notes].join(" "));
+    const people = S.members.filter((m) => list.some((d) => d.created_by === m.email));
+    const more = [["fav", "Favorites", [["me", "My favorites"], ...S.members.filter((m) => m.email !== S.me.email).map((m) => [m.email, `${m.name}'s favorites`]), ...(S.members.length > 1 ? [["both", "Liked by everyone"]] : [])], (d, v) => { const f = fans(d); return v === "me" ? f.has(S.me.email) : v === "both" ? S.members.every((m) => f.has(m.email)) : f.has(v); }],
+      ...(o.more || []).filter((m) => m && m[2].length > 1), people.length > 1 && ["who", "Added by", people.map((m) => [m.email, m.name]), (d, v) => d.created_by === v]].filter(Boolean);
+    const kinds = (o.kinds || []).filter(([k]) => list.some((d) => o.kind(d) === k)); if (st.kind && !kinds.some(([k]) => k === st.kind)) st.kind = "";
+    for (const [k, , c] of more) if (st[k] && !c.some(([v]) => v === st[k])) st[k] = "";
+    const fits = (d, skip) => { const q = (drafts.get(key) || "").toLowerCase().split(/\s+/).filter(Boolean), t = q.length ? words(d).toLowerCase() : ""; return q.every((w) => t.includes(w)) && (skip || !st.kind || o.kind(d) === st.kind) && more.every(([k, , , test]) => !st[k] || test(d, st[k])); };
+    const box = h("div", { class: "stack gap" }), told = h("div", { class: "row told", role: "status" }), kindBox = h("div");
+    const set = (k, v) => { st[k] = v; if (k === "sort") ls.set("sort-" + o.tab, v); paint(); };
+    const clear = () => { for (const k in st) if (k !== "sort") delete st[k]; drafts.delete(key); q.value = ""; for (const [k, el] of Object.entries(sel)) if (k !== "sort") el.value = ""; paint(); };
+    const q = h("input", { type: "search", placeholder: o.find, "aria-label": o.find, value: drafts.get(key) || "", oninput: () => { drafts.set(key, q.value); paint(); } });
+    const sel = Object.fromEntries(more.map(([k, label, c]) => { const s = pick(label, c, st[k], label); s.onchange = () => set(k, s.value); return [k, s]; }));
+    sel.sort = pick("Sort", o.sorts.map((k) => [k, "Sort: " + SORTS[k][0]]), sort()); sel.sort.onchange = () => set("sort", sel.sort.value);
+    const paint = () => {
+      const hits = list.filter((d) => fits(d)), on = !!(st.kind || drafts.get(key) || more.some(([k]) => st[k])), n = (k) => list.filter((d) => fits(d, true) && (!k || o.kind(d) === k)).length;
+      for (const [k, el] of Object.entries(sel)) el.classList.toggle("on", k !== "sort" && !!st[k]);
+      if (kinds.length > 1) kindBox.replaceChildren(seg("Kind", [["", `All ${n("")}`], ...kinds.map(([k, t]) => [k, `${t} ${n(k)}`])], st.kind || "", (v) => set("kind", v)));
+      told.hidden = !on; told.replaceChildren(h("span", { class: "muted" }, `Showing ${hits.length} of ${list.length}`), btn("Clear filters", clear, "small"));
+      const out = o.show([...hits].sort(SORTS[sort()][1]), { kind: st.kind || "", sort: sort(), on, fits });
+      box.replaceChildren(...[out].flat().filter(Boolean)); if (!hits.length && !box.children.length) box.append(h("p", { class: "muted pad8" }, "Nothing matches. Try clearing a filter."));
+    };
+    paint();
+    return [h("div", { class: "tools" }, h("div", { class: "row end" }, h("div", { class: "grow find" }, q), o.buttons && h("div", { class: "row" }, o.buttons)), h("div", { class: "row filters" }, kinds.length > 1 && kindBox, h("div", { class: "pills" }, Object.values(sel))), told), box];
+  }
   function nextStep(e) {
     const l = shots(e.id), bare = l.filter((s) => !doc(s.data.file)).length;
     if (!scriptOf(e)) return ["Next: write the script", "script", "Open the script"];
@@ -567,7 +656,7 @@
       if (newsFrom === null) newsFrom = Number(ls.get("news") || 0);
       if (S.log.length) ls.set("news", String(S.log[0].id));
       if (!shows.length) return [h("h1", {}, `Hey ${S.me.name}`), none("shows", "Everything lives inside a show. Make one, then fill it with episodes, characters and pictures.", "New show", () => add("show"))];
-      const e = eps[0], done = files((f) => f.data.type === "episode").slice(0, 8);
+      const e = eps[0], done = newest(files(isFinal)).slice(0, 8);
       const hero = e && (() => { const [msg, tab, label] = nextStep(e); return h("section", { class: "hero" }, h("a", { class: "pic", href: `#episode-${e.id}`, "aria-label": title(e) }, epCover(e)), h("div", { class: "stack" }, h("p", { class: "muted" }, "Pick up where you left off"), h("h2", {}, title(e)), h("div", { class: "row" }, showTag(e.show_id), steps(e), h("span", { class: "sm muted" }, STAGES[stageNo(e)])), h("p", {}, msg), h("div", { class: "row" }, h("a", { class: "btn hot", href: `#episode-${e.id}/${tab}` }, label), eps[1] && h("a", { class: "btn", href: "#show-all/episodes" }, `See all ${eps.length} in the works`)))); })();
       return [h("h1", {}, `Hey ${S.me.name}`), hero, h("div", { class: "two homecols" }, h("div", { class: "stack gap" }, sect("Shows", null, h("div", { class: "cards trio" }, shows.map(showCard))), done.length ? sect("Watch", null, grid(done)) : null),
         h("div", { class: "stack gap" }, sect("Your to-dos", h("a", { href: "#todo" }, "See all"), h("div", {}, taskAdd(), mine.slice(0, 5).map(taskRow), !mine.length && h("p", { class: "muted sm pad8" }, "Nothing waiting on you."))),
@@ -604,27 +693,35 @@
     const list = [["episodes", "Episodes"], ["characters", "Characters"], ["files", "Files"], ["ideas", "Ideas"], ["prompts", "Prompts"]].map(([k, t]) => [k, t, l[k].length]);
     if (s) list.push(["about", "About", comments(s.id).filter((c) => !c.done).length]);
     if (!list.some((x) => x[0] === tab)) tab = "episodes";
-    const liked = (a, b) => votes(b.id).length - votes(a.id).length || b.created_at - a.created_at;
+    const showFilter = ["show", "Show", by("show").map((x) => [x.id, title(x)]), (d, v) => d.show_id === v];
     const body = {
       episodes() {
         if (!l.episodes.length) return [none("episode", "No episodes yet. Start one, or turn an idea into one.", "New episode", () => add("episode"))];
-        const view = VIEW.get("eps", "cards"), act2 = l.episodes.filter((e) => e.data.stage !== "Done").sort((a, b) => stageNo(b) - stageNo(a) || b.updated_at - a.updated_at), done = l.episodes.filter((e) => e.data.stage === "Done").sort((a, b) => b.updated_at - a.updated_at);
-        const bar = h("div", { class: "row end" }, seg("View", [["cards", "Cards"], ["board", "Board"]], view, (v) => VIEW.set("eps", v)), btn([icon("plus"), "New episode"], () => add("episode"), "hot"));
-        if (view === "board") return [bar, h("div", { class: "board", "data-keep": "board" }, STAGES.map((st) => { const x = l.episodes.filter((e) => STAGES[stageNo(e)] === st); const c = h("section", { class: x.length ? "" : "bare", ondragover: (e) => { e.preventDefault(); c.classList.add("over"); }, ondragleave: () => c.classList.remove("over"), ondrop: (e) => { e.preventDefault(); const d = doc(e.dataTransfer.getData("text/plain")); if (d?.kind === "episode") setField(d, "stage", st); } }, h("h3", {}, st, x.length ? h("span", { class: "muted" }, String(x.length)) : null), x.map((e) => epCard(e, all, true))); return c; }))];
-        return [bar, act2.length ? h("div", { class: "cards" }, act2.map((e) => epCard(e, all))) : null, done.length ? sect(act2.length ? "Finished" : "", null, h("div", { class: "cards" }, done.map((e) => epCard(e, all)))) : null];
+        const view = VIEW.get("eps", "cards"), cards = (x) => h("div", { class: "cards" }, x.map((e) => epCard(e, all)));
+        return listTools(base + "eps", l.episodes, { tab: "episodes", find: "Search episodes", kinds: Object.entries(EKIND).map(([k, t]) => [k, t + "s"]), kind: ekind, sorts: ["changed", "name", "newest", "oldest", "liked", "talk", "stage", "date"], text: (e) => [title(e), e.data.pitch, scriptOf(e)].join(" "),
+          more: [["stage", "Stage", STAGES.filter((x) => l.episodes.some((e) => STAGES[stageNo(e)] === x)).map((x) => [x, x]), (e, v) => STAGES[stageNo(e)] === v], ["cut", "Video", [["yes", "Has a video"], ["vers", "Has versions"], ["no", "No video yet"]], (e, v) => { const x = videos(e); return v === "no" ? !x.length : v === "yes" ? !!x.length : x.some((f) => stackOf(f).list.length > 1); }], all && showFilter],
+          buttons: [seg("View", [["cards", "Cards"], ["board", "Board"]], view, (v) => VIEW.set("eps", v)), btn([icon("plus"), "New episode"], () => add("episode"), "hot")],
+          show(list, at) {
+            if (view === "board") return h("div", { class: "board", "data-keep": "board" }, STAGES.map((st) => { const x = list.filter((e) => STAGES[stageNo(e)] === st); const c = h("section", { class: x.length ? "" : "bare", ondragover: (e) => { e.preventDefault(); c.classList.add("over"); }, ondragleave: () => c.classList.remove("over"), ondrop: (e) => { e.preventDefault(); const d = doc(e.dataTransfer.getData("text/plain")); if (d?.kind === "episode") setField(d, "stage", st); } }, h("h3", {}, st, x.length ? h("span", { class: "muted" }, String(x.length)) : null), x.map((e) => epCard(e, all, true))); return c; }));
+            if (at.kind === "intro") { const v = newest(files((f) => inn(f) && fkind(f) === "intro")).filter((f) => !at.on || !picks.get(base + "eps").fav || list.some((e) => e.id === f.episode_id) || fans(f).has(S.me.email)).sort((a, b) => nat(title(a), title(b))); return [list.length && cards(list), v.length && sect("Intro videos", null, grid(v))]; }
+            if (at.kind) return list.length && cards(list);
+            // Everything: episodes first, then shorts, intros and what is finished, each under its own heading.
+            const live = list.filter((e) => e.data.stage !== "Done"), groups = [["", live.filter((e) => ekind(e) === "episode")], ["Shorts", live.filter((e) => ekind(e) === "short")], ["Intros and themes", live.filter((e) => ekind(e) === "intro")], ["Finished", list.filter((e) => e.data.stage === "Done")]].filter((x) => x[1].length);
+            return groups.map(([t, x]) => (t && groups.length > 1 ? sect(t, null, cards(x)) : cards(x)));
+          } });
       },
-      characters: () => (l.characters.length ? [h("div", { class: "row end" }, h("p", { class: "muted" }, "One place for everyone's look, voice and habits."), btn([icon("plus"), "New character"], () => add("character"), "hot")), h("div", { class: "cards faces" }, l.characters.map((c) => h("a", { class: "ep", href: "#character-" + c.id }, h("span", { class: "pic" }, charPic(c) || blank(c.show_id, "character")), h("strong", {}, title(c)), h("span", { class: "sm muted" }, c.data.role || ""), all && showTag(c.show_id))))] : [none("character", "Keep everyone's look, voice and habits here so they stay the same in every episode.", "New character", () => add("character"))]),
+      characters: () => (l.characters.length ? listTools(base + "chars", l.characters, { tab: "characters", find: "Search characters", sorts: ["oldest", "name", "newest", "changed", "liked"], more: [all && showFilter], buttons: btn([icon("plus"), "New character"], () => add("character"), "hot"), show: (list) => list.length && h("div", { class: "cards faces" }, list.map((c) => card(c, "#character-" + c.id, h("span", { class: "pic" }, charPic(c) || blank(c.show_id, "character")), {}, h("span", { class: "sm muted" }, c.data.role || ""), all && showTag(c.show_id)))) }) : [none("character", "Keep everyone's look, voice and habits here so they stay the same in every episode.", "New character", () => add("character"))]),
       files() {
         if (!l.files.length) return [none("file", "Pictures, drawings, clips and finished episodes go here. You can also drop files anywhere on this page.", "Add files", () => upload(kit))];
-        const key = "f" + base, box = h("div"), kinds = Object.entries(TYPES).filter(([k]) => l.files.some((f) => f.data.type === k));
-        let t = drafts.get(key + "t") || ""; if (!kinds.some(([k]) => k === t)) t = "";
-        const paint = () => { const v = (drafts.get(key) || "").toLowerCase(); box.replaceChildren(grid(l.files.filter((f) => (!t || f.data.type === t) && (!v || [title(f), f.data.prompt || "", doc(f.episode_id) ? title(doc(f.episode_id)) : "", doc(f.data.character) ? title(doc(f.data.character)) : ""].join(" ").toLowerCase().includes(v))), h("p", { class: "muted pad8" }, "Nothing matches."))); };
-        const q = h("input", { type: "search", placeholder: "Search these files", "aria-label": "Search these files", value: drafts.get(key) || "", oninput: () => { drafts.set(key, q.value); paint(); } });
-        paint();
-        return [h("div", { class: "row end" }, h("div", { class: "grow find" }, q), h("div", { class: "row" }, btn([icon("draw"), "Draw"], () => sketch(kit)), btn([icon("plus"), "Add files"], () => upload(kit), "hot"))), kinds.length > 1 && seg("Kind", [["", "All"], ...kinds], t, (v) => { t = v; drafts.set(key + "t", v); paint(); }), box];
+        const own = (kind, k) => by(kind).filter((d) => l.files.some((f) => (k === "episode_id" ? f.episode_id : f.data[k]) === d.id)).sort((a, b) => nat(title(a), title(b))).map((d) => [d.id, title(d)]);
+        const every = VIEW.get("vers", "new") === "all", shown = every ? l.files : newest(l.files), folded = l.files.length - newest(l.files).length;
+        return listTools(base + "files", shown, { tab: "files", find: "Search files", kinds: Object.entries(TYPES), kind: fkind, sorts: ["newest", "name", "oldest", "liked", "talk"], text: (f) => [stackOf(f).list.map(title).join(" "), f.data.prompt, doc(f.episode_id) && title(doc(f.episode_id)), doc(f.data.character) && title(doc(f.data.character))].join(" "),
+          more: [["ep", "Episode", own("episode", "episode_id"), (f, v) => f.episode_id === v], ["ch", "Character", own("character", "character"), (f, v) => f.data.character === v], all && showFilter],
+          buttons: [btn([icon("draw"), "Draw"], () => sketch(kit)), btn([icon("plus"), "Add files"], () => upload(kit), "hot")],
+          show: (list) => [folded > 0 && h("label", { class: "row sm" }, h("input", { type: "checkbox", checked: every, onchange: (e) => { e.target.blur(); VIEW.set("vers", e.target.checked ? "all" : "new"); } }), `Show ${count(folded, "older version")} too`), list.length ? grid(list, null, every) : h("p", { class: "muted pad8" }, "Nothing matches. Try clearing a filter.")] });
       },
-      ideas: () => [quickAdd("Type an idea. Bad ones count.", "idea" + base, (v) => ({ kind: "idea", ...kit, data: { title: v } })), l.ideas.length ? h("div", { class: "notes" }, l.ideas.sort(liked).map((d) => h("article", { class: doc(d.data.used) ? "used" : "" }, h("button", { type: "button", class: "open", onclick: () => ideaBox(d) }, h("strong", {}, title(d)), d.data.text && h("span", { class: "clamp" }, d.data.text)), h("div", { class: "row end nowrap" }, h("span", { class: "sm muted" }, doc(d.data.used) ? "Now an episode" : name(d.created_by)), h("div", { class: "row nowrap" }, comments(d.id).length ? h("span", { class: "sm muted meta" }, h("span", {}, icon("chat"), comments(d.id).length)) : null, heart(d))), all && showTag(d.show_id)))) : none("idea", "No ideas here yet.")],
-      prompts: () => (l.prompts.length ? [h("div", { class: "row end" }, h("p", { class: "muted" }, "Prompts that worked, ready to copy."), btn([icon("plus"), "Save a prompt"], () => add("prompt"), "hot")), h("div", { class: "stack narrow" }, l.prompts.sort(liked).map((p) => h("article", { class: "box prompt" }, h("div", { class: "row end nowrap" }, h("div", { class: "grow" }, h("h3", {}, title(p)), h("span", { class: "sm muted" }, p.data.model || "")), heart(p), btn([icon("copy"), "Copy"], copy(p.data.prompt || ""), "small hot")), h("button", { type: "button", class: "open", title: "Open and edit", onclick: () => promptBox(p) }, h("span", { class: "clamp" }, p.data.prompt || ""), p.data.notes && h("span", { class: "sm muted" }, p.data.notes)), all && showTag(p.show_id))))] : [none("prompt", "Save the prompts that worked, and what you learned from the ones that didn't.", "Save a prompt", () => add("prompt"))]),
+      ideas: () => [quickAdd("Type an idea. Bad ones count.", "idea" + base, (v) => ({ kind: "idea", ...kit, data: { title: v } })), l.ideas.length ? listTools(base + "ideas", l.ideas, { tab: "ideas", find: "Search ideas", sorts: ["liked", "newest", "oldest", "name", "talk"], more: [["used", "Status", [["no", "Still an idea"], ["yes", "Now an episode"]], (d, v) => !!doc(d.data.used) === (v === "yes")], all && showFilter], show: (list) => list.length && h("div", { class: "notes" }, list.map((d) => h("article", { class: doc(d.data.used) ? "used" : "" }, h("button", { type: "button", class: "open", onclick: () => ideaBox(d) }, h("strong", {}, title(d)), d.data.text && h("span", { class: "clamp" }, d.data.text)), h("div", { class: "row end nowrap" }, h("span", { class: "sm muted" }, doc(d.data.used) ? "Now an episode" : name(d.created_by)), h("div", { class: "row nowrap" }, comments(d.id).length ? h("span", { class: "sm muted meta" }, h("span", {}, icon("chat"), comments(d.id).length)) : null, heart(d))), all && showTag(d.show_id)))) }) : none("idea", "No ideas here yet.")],
+      prompts: () => (l.prompts.length ? listTools(base + "prompts", l.prompts, { tab: "prompts", find: "Search prompts", sorts: ["liked", "newest", "name", "oldest"], more: [["model", "Tool or model", [...new Set(l.prompts.map((p) => (p.data.model || "").trim()).filter(Boolean))].sort(nat).map((m) => [m, m]), (p, v) => (p.data.model || "").trim() === v], all && showFilter], buttons: btn([icon("plus"), "Save a prompt"], () => add("prompt"), "hot"), show: (list) => list.length && h("div", { class: "stack narrow" }, list.map((p) => h("article", { class: "box prompt" }, h("div", { class: "row end nowrap" }, h("div", { class: "grow" }, h("h3", {}, title(p)), h("span", { class: "sm muted" }, p.data.model || "")), heart(p), btn([icon("copy"), "Copy"], copy(p.data.prompt || ""), "small hot")), h("button", { type: "button", class: "open", title: "Open and edit", onclick: () => promptBox(p) }, h("span", { class: "clamp" }, p.data.prompt || ""), p.data.notes && h("span", { class: "sm muted" }, p.data.notes)), all && showTag(p.show_id)))) }) : [none("prompt", "Save the prompts that worked, and what you learned from the ones that didn't.", "Save a prompt", () => add("prompt"))]),
       about() { const note = h("span", { class: "saved" }, "Saves by itself"); return [h("div", { class: "two" }, h("div", { class: "stack" }, h("div", { class: "row end" }, h("h2", {}, "What this show is"), note), quiet(s, "about", note, { class: "quiet sheet", placeholder: "What is it, who is it for, what are the rules?", "aria-label": "About the show" }, true)), sect("Talk", null, talk(s.id)))]; },
     }[tab]();
     const note = h("span", { class: "saved" });
@@ -638,25 +735,35 @@
   }
   function detailsBox(e) {
     const show = showPick(e.show_id || ""), note = h("span", { class: "saved" }); show.onchange = guard(async () => { await api("doc/" + e.id, { show_id: show.value || null }); note.textContent = "Saved"; });
-    modal("Show and release date", [field("Show", show), field("Release date", auto(e, "date", h("input", { type: "date", value: e.data.date || "" }), note)), note]);
+    const kind = pick("Kind", Object.entries(EKIND), ekind(e)); kind.onchange = guard(async () => { await api("doc/" + e.id, { set: { type: kind.value } }); note.textContent = "Saved"; });
+    modal("Kind, show and release date", [field("Kind", kind), field("Show", show), field("Release date", auto(e, "date", h("input", { type: "date", value: e.data.date || "" }), note)), note]);
   }
   function episodePage(e, tab) {
-    const note = h("span", { class: "saved" }), list = shots(e.id), fs = files((f) => f.episode_id === e.id), finals = fs.filter((f) => f.data.type === "episode"), kit = { episode_id: e.id, show_id: e.show_id || "" }, open = comments(e.id).filter((c) => !c.done).length, tasks = by("task").filter((t) => t.episode_id === e.id).sort((a, b) => Number(!!a.data.done) - Number(!!b.data.done));
+    const note = h("span", { class: "saved" }), list = shots(e.id), fs = files((f) => f.episode_id === e.id), finals = videos(e), kit = { episode_id: e.id, show_id: e.show_id || "" }, open = comments(e.id).filter((c) => !c.done).length, tasks = by("task").filter((t) => t.episode_id === e.id).sort((a, b) => Number(!!a.data.done) - Number(!!b.data.done));
     const items = [finals.length && ["watch", "Watch"], ["script", "Script"], ["shots", "Storyboard", list.length], ["files", "Files", fs.length], !isWide() && ["talk", "Talk", open + tasks.filter((t) => !t.data.done).length]].filter(Boolean);
     if (!items.some((x) => x[0] === tab)) tab = finals.length && (e.data.stage === "Done" || !scriptOf(e)) ? "watch" : "script";
     const side = () => [sect("Talk", null, talk(e.id)), sect("To-dos", null, h("div", {}, taskAdd(kit), tasks.map(taskRow)))];
     const rail = () => { const v = VIEW.get("rail", "pics"); return [seg("Beside the board", [["pics", "Pictures"], ["talk", open ? `Talk ${open}` : "Talk"]], v, (x) => VIEW.set("rail", x)), v === "talk" ? side() : picTray(e, kit)]; };
     const body = {
-      watch: () => finals.map((f) => h("figure", { class: "player" }, h("video", { src: src(f), controls: true, playsinline: true, preload: "metadata", poster: thumb(f) }), h("figcaption", { class: "row end" }, h("strong", {}, title(f)), btn("Comment on it", () => openFile(f.id), "small")))),
+      watch: () => [finals.map(playerFor), h("div", {}, btn([icon("plus"), "Add another video"], () => chooseFiles({ ...kit, type: ekind(e) === "intro" ? "intro" : "episode" })))],
       script: () => scriptPage(e, note),
       shots: () => storyboard(e, list, kit),
       files: () => [h("div", { class: "row end" }, h("p", { class: "muted" }, "Drawings, stills and clips for this episode."), h("div", { class: "row" }, btn([icon("draw"), "Draw"], () => sketch(kit)), btn([icon("plus"), "Add files"], () => upload(kit), "hot"))), grid(fs, none("file", "Nothing here yet. You can drop files anywhere on this page."))],
       talk: side,
     }[tab]();
     const at = stageNo(e);
-    return [h("div", { class: "top" }, crumb(showHash(e.show_id, "episodes"), doc(e.show_id) ? title(doc(e.show_id)) : "All shows"), h("div", { class: "row nowrap" }, h("div", { class: "grow" }, quiet(e, "title", note, { class: "quiet h1", "aria-label": "Episode title" })), note, heart(e), ibtn("more", "More", (ev) => menu(ev, [["copy", "Copy it all for Claude", copy(() => brief(doc(e.id) || e))], ["file", "Change the cover", () => chooseFile("Pick a cover", async (id) => { await api("doc/" + e.id, { set: { cover: id } }); await sync(true); }, { ...kit, type: "concept" })], ["clock", e.data.date ? `Out ${dateText(e.data.date)}` : "Set the show or release date", () => detailsBox(e)], ["trash", "Move to trash", trashIt(e, () => go(showHash(e.show_id, "episodes"))), "bad"]]))),
+    return [h("div", { class: "top" }, crumb(showHash(e.show_id, "episodes"), doc(e.show_id) ? title(doc(e.show_id)) : "All shows"), h("div", { class: "row nowrap" }, h("div", { class: "grow" }, quiet(e, "title", note, { class: "quiet h1", "aria-label": "Episode title" })), note, heart(e), ibtn("more", "More", (ev) => menu(ev, [["copy", "Copy it all for Claude", copy(() => brief(doc(e.id) || e))], ["file", "Change the cover", () => chooseFile("Pick a cover", async (id) => { await api("doc/" + e.id, { set: { cover: id } }); await sync(true); }, { ...kit, type: "concept" })], ["clock", e.data.date ? `Out ${dateText(e.data.date)}` : "Set the kind, show or release date", () => detailsBox(e)], ["trash", "Move to trash", trashIt(e, () => go(showHash(e.show_id, "episodes"))), "bad"]]))),
       h("div", { class: "stages", role: "group", "aria-label": "Stage" }, STAGES.map((st, i) => h("button", { type: "button", class: i < at ? "past" : "", "aria-pressed": String(i === at), title: `Move to ${st}`, onclick: () => setField(e, "stage", st) }, st))), tabs("episode-" + e.id, items, tab)),
       tab === "shots" ? boardDrag(h("div", { class: isWide() ? "withside" : "" }, h("div", { class: "stack gap" }, body), isWide() && h("aside", { class: "rail", "data-ykeep": "rail" }, tab === "shots" ? rail() : side())), e) : h("div", { class: isWide() ? "withside" : "" }, h("div", { class: "stack gap" }, body), isWide() && h("aside", { class: "rail", "data-ykeep": "rail" }, tab === "shots" ? rail() : side()))];
+  }
+  const watching = new Map(); // which version is showing, by its newest version
+  /** A finished video with a switch for its versions. */
+  function playerFor(f) {
+    const st = stackOf(f), on = st.list.find((x) => x.id === watching.get(f.id)) || f, fig = h("figure", { class: "player" });
+    const swap = (id) => { watching.set(f.id, id); fig.replaceWith(playerFor(f)); };
+    fig.append(h("video", { src: src(on), controls: true, playsinline: true, preload: "metadata", poster: thumb(on) }), h("figcaption", { class: "stack" }, h("div", { class: "row end" }, h("strong", { class: "grow" }, title(on)), h("div", { class: "row" }, heart(on), btn([icon("chat"), comments(on.id).length ? `Comments ${comments(on.id).length}` : "Comment on it"], () => openFile(on.id), "small"), btn([icon("plus"), "New version"], () => newVersion(on, () => watching.delete(f.id)), "small"))),
+      st.list.length > 1 && h("div", { class: "row" }, seg("Version", st.list.map((x) => [x.id, `v${st.no(x)}`]).reverse(), on.id, swap), h("span", { class: "sm muted" }, on === st.last ? `Newest, added ${ago(on.created_at)}` : `Older version, added ${ago(on.created_at)}`))));
+    return fig;
   }
   const DOT = { "To do": "", "Making it": "making", "Got it": "got", Redo: "redo" };
   const aside = (ep) => by("shot").filter((s) => s.episode_id === ep && s.data.aside).sort((a, b) => (a.data.ord || 0) - (b.data.ord || 0));
@@ -752,7 +859,7 @@
   /** The pictures you can drag onto the board. */
   function picTray(e, kit, strip) {
     const used = new Set(shots(e.id).map((s) => s.data.file)), key = "pt", box = h("div", { class: strip ? "strip2" : "tray2", "data-keep": strip ? "strip" : null });
-    const all = files((f) => thumb(f) && f.data.type !== "episode"), rank = (f) => (f.episode_id === e.id ? 0 : f.show_id === e.show_id ? 1 : 2), pool = all.filter((f) => rank(f) < 2 || drafts.get(key)).sort((a, b) => rank(a) - rank(b) || b.created_at - a.created_at);
+    const all = files((f) => thumb(f) && !isFinal(f)), rank = (f) => (f.episode_id === e.id ? 0 : f.show_id === e.show_id ? 1 : 2), pool = all.filter((f) => rank(f) < 2 || drafts.get(key)).sort((a, b) => rank(a) - rank(b) || b.created_at - a.created_at);
     const paint = () => { const q = (drafts.get(key) || "").toLowerCase(), l = (q ? all : pool).filter((f) => !q || [title(f), f.data.prompt, doc(f.data.character) && title(doc(f.data.character))].join(" ").toLowerCase().includes(q)).slice(0, 80); box.replaceChildren(...(l.length ? l.map((f) => h("button", { type: "button", class: "drag" + (used.has(f.id) ? " used" : ""), "data-pic": f.id, title: title(f), onclick: () => openFile(f.id, l.map((x) => x.id)) }, h("span", { class: "pic" }, still(f), used.has(f.id) && h("u", {}, "Used"), isVid(f) && h("i")), !strip && h("span", { class: "sm" }, title(f)))) : [h("p", { class: "muted sm" }, q ? "Nothing matches." : "No pictures yet.")])); };
     paint();
     if (strip) return box;
@@ -1144,7 +1251,7 @@
     $("#tabs").replaceChildren(item("home", icon("home"), "Home", r.key === "home", news), item("shows", icon("shows"), "Shows", inShow), h("button", { type: "button", "aria-label": "Add", onclick: addMenu }, icon("plus")), item("chat", icon("chat"), "Chat", r.key === "chat", fresh), item("todo", icon("todo"), "To-dos", r.key === "todo", todo));
   }
   let lastHash;
-  function draw() {
+  function draw() { stackMap = null;
     if (!S.me) return;
     stale = false;
     const hash = location.hash.slice(1) || "home", r = route();
