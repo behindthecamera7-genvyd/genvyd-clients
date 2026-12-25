@@ -468,6 +468,9 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
 - Versions (`stackOf()`): files in the same episode named "X", "X v2", "X v3" fold into one tile showing the newest, like the portal.
   "New version" uploads "<name> vN" and sets `data.stack` (id of the first one) and `data.ver`; `data.solo` keeps a file out. Likes and
   comments stay on each version; a like on any version counts for the favorites filter. `newest()` folds a list, `playerFor()` has the switch.
+- Adding files: `upload(preset, files?)` is the one Upload box (side menu, Episodes, Files, episode Files, the + menu, files dropped or
+  pasted anywhere). It guesses the kind (`kindOf()`: name, then length, over 60 s = finished episode), makes an episode for a finished
+  video, and offers "New version of..." when the name matches (`squash()`). With `preset.then` (a shot's picture) it skips the box.
 - Comments can be edited by their author (`comment/:id/edit`, `edited_at`, migration 0020).
 - `work_rev` goes up on every change; open pages poll `state?rev=` every 12 seconds.
 - This repo is public: never commit scripts, characters, pictures or people's emails here. Content is loaded

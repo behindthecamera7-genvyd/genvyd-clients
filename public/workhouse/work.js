@@ -196,7 +196,7 @@
     episode: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10.500 9.500v5l4-2.500z" fill="currentColor"/>', character: '<circle cx="12" cy="12" r="9"/><path d="M8.500 14.500a4 4 0 0 0 7 0"/><path d="M9 9.500v.1M15 9.500v.1" stroke-width="3"/>',
     prompt: '<path d="M5 7l5 5-5 5M13 18h7"/>', link: '<path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/>',
     disk: '<rect x="3" y="5" width="18" height="6" rx="2"/><rect x="3" y="13" width="18" height="6" rx="2"/><path d="M7 8v.1M7 16v.1" stroke-width="3"/>',
-    copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h9"/>', trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>', down: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
+    copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h9"/>', trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>', up: '<path d="M12 16V5M7 9.500l5-5 5 5M5 20h14"/>', down: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
     play: '<path d="M7 4.500v15l12-7.500z" fill="currentColor"/>', pause: '<path d="M8 5v14M16 5v14" stroke-width="4"/>', undo: '<path d="M8 5L4 9l4 4"/><path d="M4 9h10a5.500 5.500 0 0 1 0 11h-3"/>', voice: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.500 9a4 4 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11"/>',
     grip: '<path d="M9 6v.1M15 6v.1M9 12v.1M15 12v.1M9 18v.1M15 18v.1" stroke-width="3"/>', action: '<rect x="3" y="9" width="18" height="11" rx="2"/><path d="M3 9l2-5 16 3-.5 2M9 5l1.500 4M15 6l1 3"/>', text: '<path d="M5 6h14M5 11h14M5 16h9"/>',
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', star: '<path d="M12 3l2.700 5.700 6.300.8-4.600 4.300 1.200 6.200L12 17l-5.600 3 1.200-6.200L3 9.500l6.300-.8z"/>', people: '<circle cx="9" cy="8" r="4"/><path d="M2 20a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8M18 14a7 7 0 0 1 4 6"/>',
@@ -323,9 +323,9 @@
     const run = (fn) => () => { d.close(); setTimeout(fn, 0); };
     const item = ([ic, t, sub, fn]) => h("button", { type: "button", onclick: run(fn) }, icon(ic), h("span", {}, h("strong", {}, t), h("span", { class: "sm muted" }, sub)));
     const d = modal(into ? `Add to ${title(into)}` : "Add something", [h("div", { class: "addgrid" }, [
-      ["file", "Pictures or clips", "Sound and full episodes too", () => upload(c)], ["draw", "Drawing", "Sketch it right here", () => sketch(c)], ["idea", "Idea", "One line is plenty", () => add("idea")],
+      ["file", "Upload files", "Videos, pictures, songs", () => upload(c)], ["draw", "Drawing", "Sketch it right here", () => sketch(c)], ["idea", "Idea", "One line is plenty", () => add("idea")],
       ["episode", "Episode", "Script, shots and files", () => add("episode")], ["character", "Character", "Look, voice and habits", () => add("character")], ["prompt", "Prompt", "Save one that worked", () => add("prompt")],
-      ["todo", "To-do", "For you or the crew", () => add("task")], ["shows", "Show", "Start a whole new one", () => add("show")], ["link", "Higgsfield link", "Bring a finished file in", () => linkBox(c)], ["disk", "Huge file", "Over 3 GB, by Finder", () => dropBox(c)],
+      ["todo", "To-do", "For you or the crew", () => add("task")], ["shows", "Show", "Start a whole new one", () => add("show")],
     ].map(item))], { light: true });
   }
 
@@ -425,10 +425,82 @@
   // When a computer's sound output is stuck, a video with sound sits at 0:00 forever. Say so, since it looks like a broken video.
   document.addEventListener("playing", (e) => { const v = e.target, t = v.currentTime; if (v.muted) return; setTimeout(() => { if (!v.paused && !v.muted && v.isConnected && v.readyState > 2 && Math.abs(v.currentTime - t) < 0.05) toast("The sound on this computer looks stuck, so the video can't start. Mute it to watch, or restart your browser."); }, 3500); }, true);
   function chooseFiles(preset) { const i = h("input", { type: "file", multiple: preset.then ? null : true }); i.onchange = () => send([...i.files], preset); i.click(); }
-  /** On a show, episode or character page it goes straight there. Anywhere else, ask which show. */
-  function upload(preset = {}, list) {
-    if (preset.show_id || !by("show").length) return list ? send(list, preset) : chooseFiles(preset);
-    const show = showPick(""), d = modal(list ? `Add ${count(list.length, "file")}` : "Add files", [field("Which show are they for?", show), h("p", { class: "sm muted" }, "Pictures, clips, sound or full episodes, up to 3 GB each."), btn(list ? "Add them" : "Choose files", () => { const p = { ...preset, show_id: show.value }; if (list) send(list, p); else chooseFiles(p); d.close(); }, "hot")], { light: true });
+  const squash = (n) => plain(n.replace(/[_\-.:]+/g, " ")).toLowerCase().replace(/[^a-z0-9]+/g, "");
+  /** What a file most likely is, from its name, its kind and how long it runs. */
+  async function kindOf(f, p) {
+    const g = guess(f);
+    if (g === "other") return g;
+    if (/\b(intro|theme|opening)\b/i.test(f.name.replace(/[_\-.]+/g, " "))) return g === "concept" ? g : "intro";
+    if (g !== "clip") return g === "concept" && p.type ? p.type : g;
+    const url = URL.createObjectURL(f), v = h("video", { preload: "metadata", muted: true });
+    const secs = await new Promise((ok) => { v.onloadedmetadata = () => ok(v.duration || 0); v.onerror = () => ok(0); setTimeout(() => ok(0), 4000); v.src = url; });
+    v.removeAttribute("src"); URL.revokeObjectURL(url);
+    return secs > 60 ? "episode" : g;
+  }
+  /** The one place to add files: drop, paste or pick them, say what they are, press Upload. */
+  function upload(preset = {}, first) {
+    if (preset.then) return first ? send(first, preset) : chooseFiles(preset); // a picture for one spot goes straight there
+    const rows = [], here = h("div", { class: "ups" }), input = h("input", { type: "file", multiple: true, hidden: true });
+    const show = showPick(preset.show_id), epBox = h("div", { class: "grow" });
+    let ep, chose = !!preset.episode_id;
+    const isShow = (r) => r.kind.value === "episode" || r.kind.value === "intro";
+    const paintEps = (val) => { ep = pick("Episode", [["new", rows.filter(isShow).length > 1 ? "Make a new episode for each" : "Make a new episode"], ...by("episode").filter((e) => (e.show_id || "") === show.value).sort((a, b) => nat(title(a), title(b))).map((e) => [e.id, title(e)])], val, "No episode, just the show"); ep.onchange = () => { chose = true; match(); }; epBox.replaceChildren(field("Which episode?", ep)); };
+    /** Unless they picked one: a finished video gets its own episode, anything else goes to the show. */
+    const settle = () => {
+      if (chose) return;
+      const big = rows.filter(isShow), intro = big.length && big.every((r) => r.kind.value === "intro") && by("episode").find((e) => (e.show_id || "") === show.value && ekind(e) === "intro");
+      paintEps(intro ? intro.id : big.length ? "new" : "");
+    };
+    /** Same name as something already here? Then it is most likely a new version of it. */
+    const match = () => {
+      for (const r of rows) {
+        const q = squash(r.name.value), t = r.file.type.split("/")[0], hit = q && files((f) => (f.show_id || "") === show.value && (f.data.mime || "").split("/")[0] === t && squash(title(f)) === q).sort((a, b) => Number(b.episode_id === ep.value) - Number(a.episode_id === ep.value))[0];
+        if (r.hit === hit?.id) continue;
+        r.hit = hit?.id;
+        const st = hit && stackOf(hit), n = st && Math.max(Math.max(...st.list.map(st.no)) + 1, verIn(r.name.value));
+        r.as = h("input", { type: "checkbox", checked: true });
+        r.note.replaceChildren(...(hit ? [h("label", { class: "check" }, r.as, h("span", {}, `New version (v${n}) of "${plain(title(st.last))}"`))] : []));
+      }
+    };
+    const go2 = btn("Upload", guard(async () => {
+      go2.disabled = true;
+      try {
+        for (const r of rows) {
+          const hit = r.as?.checked && doc(r.hit), type = r.kind.value, name = r.name.value.trim() || r.file.name;
+          if (hit) {
+            const st = stackOf(hit), n = Math.max(...st.list.map(st.no), ...queue.filter((q) => q.preset.keep?.stack === st.list[0].id).map((q) => q.preset.keep.ver)) + 1, no = Math.max(n, verIn(name));
+            send([r.file], { show_id: hit.show_id, episode_id: hit.episode_id, character: hit.data.character, as: `${plain(title(st.last))} v${no}`, keep: { type, stack: st.list[0].id, ver: no } }); r.sent = true; continue;
+          }
+          let to = ep.value;
+          if (to === "new") to = isShow(r) ? (await api("doc", { kind: "episode", show_id: show.value || null, data: { title: name, stage: "Edit", type: type === "intro" ? "intro" : "episode" } })).id : "";
+          send([r.file], { show_id: show.value, episode_id: to, character: preset.character, as: name, keep: { type } }); r.sent = true;
+        }
+      } finally { for (let i = rows.length; i--; ) if (rows[i].sent) { rows[i].el.remove(); rows.splice(i, 1); } paint(); }
+      d.close(); toast("Uploading. You can keep working."); sync(true).catch(() => {});
+    }), "hot");
+    const paint = () => { go2.disabled = !rows.length; go2.textContent = rows.length > 1 ? `Upload ${rows.length} files` : "Upload"; where.hidden = !rows.length; go2.hidden = !rows.length; drop.classList.toggle("slim", !!rows.length); };
+    const take = guard(async (list) => {
+      for (const file of list) {
+        if (file.size > 3e9) { toast(`${file.name} is over 3 GB. Use "Bigger than 3 GB" below.`); continue; }
+        const r = { file, name: h("input", { value: file.name.replace(/\.[^.]+$/, "").replace(/_+/g, " ").trim(), maxlength: 200, "aria-label": "Name", oninput: () => match() }), kind: pick("What is it?", Object.entries(TYPES), guess(file)), note: h("div", {}) };
+        r.kind.onchange = () => { r.set = true; settle(); match(); };
+        const pv = h("span", { class: "mini" }, icon("file"));
+        if (/^image/.test(file.type)) { const u = URL.createObjectURL(file); pv.replaceChildren(h("img", { src: u, alt: "", onload: () => URL.revokeObjectURL(u) })); }
+        r.el = h("div", { class: "uprow" }, pv, h("div", { class: "grow stack" }, h("div", { class: "upline" }, r.name, r.kind), r.note), ibtn("close", `Take out ${file.name}`, () => { rows.splice(rows.indexOf(r), 1); r.el.remove(); settle(); match(); paint(); }));
+        rows.push(r); here.append(r.el);
+        kindOf(file, preset).then((k) => { if (!r.set) { r.kind.value = k; settle(); match(); } });
+      }
+      settle(); match(); paint();
+    });
+    input.onchange = () => { take([...input.files]); input.value = ""; };
+    const drop = h("button", { type: "button", class: "dropbox", onclick: () => input.click() }, icon("file"), h("strong", {}, "Drop files here, or tap to choose"), h("span", { class: "sm muted" }, "Videos, pictures, songs. Up to 3 GB each."));
+    const where = h("div", { class: "row" }, h("div", { class: "grow" }, field("Which show?", show)), epBox);
+    show.onchange = () => { chose = false; paintEps(""); settle(); match(); };
+    paintEps(preset.episode_id || "");
+    const swap = (fn) => () => { d.close(); setTimeout(fn, 0); };
+    const d = modal("Upload", [drop, input, here, where, go2, h("p", { class: "sm muted uplinks" }, h("button", { type: "button", class: "link", onclick: swap(() => linkBox(preset)) }, "From a Higgsfield link"), h("button", { type: "button", class: "link", onclick: swap(() => dropBox(preset)) }, "Bigger than 3 GB"))], { light: true });
+    d.classList.add("updlg"); d.take = take; paint();
+    if (first) take(first);
   }
   function linkBox(preset = {}) {
     const link = h("input", { placeholder: "https://...", inputmode: "url" }), show = showPick(preset.show_id);
@@ -700,7 +772,7 @@
         const view = VIEW.get("eps", "cards"), cards = (x) => h("div", { class: "cards" }, x.map((e) => epCard(e, all)));
         return listTools(base + "eps", l.episodes, { tab: "episodes", find: "Search episodes", kinds: Object.entries(EKIND).map(([k, t]) => [k, t + "s"]), kind: ekind, sorts: ["changed", "name", "newest", "oldest", "liked", "talk", "stage", "date"], text: (e) => [title(e), e.data.pitch, scriptOf(e)].join(" "),
           more: [["stage", "Stage", STAGES.filter((x) => l.episodes.some((e) => STAGES[stageNo(e)] === x)).map((x) => [x, x]), (e, v) => STAGES[stageNo(e)] === v], ["cut", "Video", [["yes", "Has a video"], ["vers", "Has versions"], ["no", "No video yet"]], (e, v) => { const x = videos(e); return v === "no" ? !x.length : v === "yes" ? !!x.length : x.some((f) => stackOf(f).list.length > 1); }], all && showFilter],
-          buttons: [seg("View", [["cards", "Cards"], ["board", "Board"]], view, (v) => VIEW.set("eps", v)), btn([icon("plus"), "New episode"], () => add("episode"), "hot")],
+          buttons: [seg("View", [["cards", "Cards"], ["board", "Board"]], view, (v) => VIEW.set("eps", v)), btn([icon("plus"), "New episode"], () => add("episode")), btn([icon("up"), "Upload"], () => upload(ctx()), "hot upbtn")],
           show(list, at) {
             if (view === "board") return h("div", { class: "board", "data-keep": "board" }, STAGES.map((st) => { const x = list.filter((e) => STAGES[stageNo(e)] === st); const c = h("section", { class: x.length ? "" : "bare", ondragover: (e) => { e.preventDefault(); c.classList.add("over"); }, ondragleave: () => c.classList.remove("over"), ondrop: (e) => { e.preventDefault(); const d = doc(e.dataTransfer.getData("text/plain")); if (d?.kind === "episode") setField(d, "stage", st); } }, h("h3", {}, st, x.length ? h("span", { class: "muted" }, String(x.length)) : null), x.map((e) => epCard(e, all, true))); return c; }));
             if (at.kind === "intro") { const v = newest(files((f) => inn(f) && fkind(f) === "intro")).filter((f) => !at.on || !picks.get(base + "eps").fav || list.some((e) => e.id === f.episode_id) || fans(f).has(S.me.email)).sort((a, b) => nat(title(a), title(b))); return [list.length && cards(list), v.length && sect("Intro videos", null, grid(v))]; }
@@ -712,12 +784,12 @@
       },
       characters: () => (l.characters.length ? listTools(base + "chars", l.characters, { tab: "characters", find: "Search characters", sorts: ["oldest", "name", "newest", "changed", "liked"], more: [all && showFilter], buttons: btn([icon("plus"), "New character"], () => add("character"), "hot"), show: (list) => list.length && h("div", { class: "cards faces" }, list.map((c) => card(c, "#character-" + c.id, h("span", { class: "pic" }, charPic(c) || blank(c.show_id, "character")), {}, h("span", { class: "sm muted" }, c.data.role || ""), all && showTag(c.show_id)))) }) : [none("character", "Keep everyone's look, voice and habits here so they stay the same in every episode.", "New character", () => add("character"))]),
       files() {
-        if (!l.files.length) return [none("file", "Pictures, drawings, clips and finished episodes go here. You can also drop files anywhere on this page.", "Add files", () => upload(kit))];
+        if (!l.files.length) return [none("file", "Pictures, drawings, clips and finished episodes go here. You can also drop files anywhere on this page.", "Upload", () => upload(kit))];
         const own = (kind, k) => by(kind).filter((d) => l.files.some((f) => (k === "episode_id" ? f.episode_id : f.data[k]) === d.id)).sort((a, b) => nat(title(a), title(b))).map((d) => [d.id, title(d)]);
         const every = VIEW.get("vers", "new") === "all", shown = every ? l.files : newest(l.files), folded = l.files.length - newest(l.files).length;
         return listTools(base + "files", shown, { tab: "files", find: "Search files", kinds: Object.entries(TYPES), kind: fkind, sorts: ["newest", "name", "oldest", "liked", "talk"], text: (f) => [stackOf(f).list.map(title).join(" "), f.data.prompt, doc(f.episode_id) && title(doc(f.episode_id)), doc(f.data.character) && title(doc(f.data.character))].join(" "),
           more: [["ep", "Episode", own("episode", "episode_id"), (f, v) => f.episode_id === v], ["ch", "Character", own("character", "character"), (f, v) => f.data.character === v], all && showFilter],
-          buttons: [btn([icon("draw"), "Draw"], () => sketch(kit)), btn([icon("plus"), "Add files"], () => upload(kit), "hot")],
+          buttons: [btn([icon("draw"), "Draw"], () => sketch(kit)), btn([icon("up"), "Upload"], () => upload(kit), "hot")],
           show: (list) => [folded > 0 && h("label", { class: "row sm" }, h("input", { type: "checkbox", checked: every, onchange: (e) => { e.target.blur(); VIEW.set("vers", e.target.checked ? "all" : "new"); } }), `Show ${count(folded, "older version")} too`), list.length ? grid(list, null, every) : h("p", { class: "muted pad8" }, "Nothing matches. Try clearing a filter.")] });
       },
       ideas: () => [quickAdd("Type an idea. Bad ones count.", "idea" + base, (v) => ({ kind: "idea", ...kit, data: { title: v } })), l.ideas.length ? listTools(base + "ideas", l.ideas, { tab: "ideas", find: "Search ideas", sorts: ["liked", "newest", "oldest", "name", "talk"], more: [["used", "Status", [["no", "Still an idea"], ["yes", "Now an episode"]], (d, v) => !!doc(d.data.used) === (v === "yes")], all && showFilter], show: (list) => list.length && h("div", { class: "notes" }, list.map((d) => h("article", { class: doc(d.data.used) ? "used" : "" }, h("button", { type: "button", class: "open", onclick: () => ideaBox(d) }, h("strong", {}, title(d)), d.data.text && h("span", { class: "clamp" }, d.data.text)), h("div", { class: "row end nowrap" }, h("span", { class: "sm muted" }, doc(d.data.used) ? "Now an episode" : name(d.created_by)), h("div", { class: "row nowrap" }, comments(d.id).length ? h("span", { class: "sm muted meta" }, h("span", {}, icon("chat"), comments(d.id).length)) : null, heart(d))), all && showTag(d.show_id)))) }) : none("idea", "No ideas here yet.")],
@@ -748,7 +820,7 @@
       watch: () => [finals.map(playerFor), h("div", {}, btn([icon("plus"), "Add another video"], () => chooseFiles({ ...kit, type: ekind(e) === "intro" ? "intro" : "episode" })))],
       script: () => scriptPage(e, note),
       shots: () => storyboard(e, list, kit),
-      files: () => [h("div", { class: "row end" }, h("p", { class: "muted" }, "Drawings, stills and clips for this episode."), h("div", { class: "row" }, btn([icon("draw"), "Draw"], () => sketch(kit)), btn([icon("plus"), "Add files"], () => upload(kit), "hot"))), grid(fs, none("file", "Nothing here yet. You can drop files anywhere on this page."))],
+      files: () => [h("div", { class: "row end" }, h("p", { class: "muted" }, "Drawings, stills and clips for this episode."), h("div", { class: "row" }, btn([icon("draw"), "Draw"], () => sketch(kit)), btn([icon("up"), "Upload"], () => upload(kit), "hot"))), grid(fs, none("file", "Nothing here yet. You can drop files anywhere on this page."))],
       talk: side,
     }[tab]();
     const at = stageNo(e);
@@ -1243,7 +1315,7 @@
     const k = JSON.stringify([r, here, fresh, todo, news, by("show").map((s) => [s.id, title(s), s.data.cover]), S.members.map((m) => [m.email, m.name, S.now - m.last_seen < 45000])]);
     if (head.k === k) return; head.k = k;
     $("#side").replaceChildren(h("a", { class: "logo", href: "#home" }, h("img", { src: "/workhouse/icon.svg", alt: "", width: 38, height: 38 }), "The Workhouse"),
-      h("button", { type: "button", class: "newbtn", onclick: addMenu }, icon("plus"), "Add"), h("button", { type: "button", class: "searchbtn", onclick: finder }, icon("search"), "Search", h("kbd", {}, "/")),
+      h("button", { type: "button", class: "newbtn", onclick: () => upload(ctx()) }, icon("up"), "Upload"), h("button", { type: "button", class: "newbtn soft", onclick: addMenu }, icon("plus"), "Add something else"), h("button", { type: "button", class: "searchbtn", onclick: finder }, icon("search"), "Search", h("kbd", {}, "/")),
       h("nav", { "aria-label": "Main" }, item("home", icon("home"), "Home", r.key === "home", news), item("chat", icon("chat"), "Chat", r.key === "chat", fresh), item("todo", icon("todo"), "To-dos", r.key === "todo", todo),
         h("p", {}, "Shows"), by("show").map((s) => item("show-" + s.id, h("span", { class: "chip" }, pic(doc(s.data.cover)) || blank(s.id, "shows")), title(s), here === s.id)), item("show-all/episodes", icon("shows"), "All shows", r.id === "all"), h("button", { type: "button", onclick: () => add("show") }, icon("plus"), h("span", {}, "New show"))),
       h("a", { class: "me", href: "#people", "aria-current": r.key === "people" ? "page" : null }, h("span", { class: "here" }, faces()), h("span", {}, "People and settings")));
@@ -1290,7 +1362,16 @@
   const hasFiles = (e) => e.dataTransfer?.types?.includes("Files");
   addEventListener("dragover", (e) => { if (hasFiles(e)) { e.preventDefault(); document.body.classList.add("dropping"); } });
   addEventListener("dragleave", (e) => { if (!e.relatedTarget) document.body.classList.remove("dropping"); });
-  addEventListener("drop", (e) => { document.body.classList.remove("dropping"); if (!e.dataTransfer?.files?.length) return; e.preventDefault(); const f = e.target.closest?.("[data-shot]")?.dataset.shot, c = ctx(); upload(f ? { ...c, type: "shot", then: (id) => change([[f, { file: id }]]) } : c, f ? [e.dataTransfer.files[0]] : [...e.dataTransfer.files]); });
+  /** Files dropped or pasted: into the open Upload box, onto a shot, or into a new Upload box. */
+  function arrive(list, f) {
+    const open = [...document.querySelectorAll("dialog[open]")].pop();
+    if (open?.take) return open.take(list);
+    const c = ctx();
+    if (f) return upload({ ...c, type: "shot", then: (id) => change([[f, { file: id }]]) }, [list[0]]);
+    upload(c, list);
+  }
+  addEventListener("drop", (e) => { document.body.classList.remove("dropping"); if (!e.dataTransfer?.files?.length) return; e.preventDefault(); arrive([...e.dataTransfer.files], e.target.closest?.("[data-shot]")?.dataset.shot); });
+  addEventListener("paste", (e) => { const l = [...(e.clipboardData?.files || [])]; if (!l.length || (e.target.closest?.("input,textarea") && e.clipboardData.getData("text/plain"))) return; e.preventDefault(); arrive(l); });
 
   sync().catch((e) => { document.body.classList.add("shut"); app.replaceChildren(h("div", { class: "empty" }, h("h2", {}, e.status === 403 ? "Not on the list yet" : "Could not open the Workhouse"), h("p", {}, e.message), btn("Try again", () => location.reload(), "hot"), h("a", { href: "/cdn-cgi/access/logout" }, "Sign in with a different email"))); });
   setInterval(() => { if (!document.hidden && S.me) sync().catch((e) => { if (e.login) toast(e.message); }); }, 12000);
