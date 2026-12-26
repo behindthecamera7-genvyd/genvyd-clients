@@ -51,8 +51,8 @@ const KIT_SKILLS = ["workhouse-videos.zip", "video-prompting.zip", "reference-sh
 /** Cloudflare refuses request bodies over 100 MB, so the page sends bigger files in pieces. */
 const PART = 80 * 1024 * 1024;
 const MAX_PARTS = 40;
-export const KINDS = ["show", "episode", "line", "shot", "idea", "character", "prompt", "file", "task"];
-export const LABEL: Record<string, string> = { show: "show", episode: "episode", line: "script line", shot: "shot", idea: "idea", character: "character", prompt: "prompt", file: "file", task: "to-do" };
+export const KINDS = ["show", "episode", "line", "shot", "idea", "character", "prompt", "file", "task", "guide"];
+export const LABEL: Record<string, string> = { show: "show", episode: "episode", line: "script line", shot: "shot", idea: "idea", character: "character", prompt: "prompt", file: "file", task: "to-do", guide: "page" };
 /** Fields whose old wording is kept, so nobody's writing is ever lost. */
 const KEEP = ["script", "pitch", "prompt", "text", "about", "wire"];
 /** Set by the server only. */
@@ -590,7 +590,7 @@ export async function save(env: WorkEnv, email: string, d: Doc, b: Data): Promis
     .bind(JSON.stringify(next), show, ep, email, now(), d.id, d.data).run();
   if (!r.meta.changes) return save(env, email, await getDoc(env, d.id), b);
   if ("stage" in set && set.stage !== cur.stage) stmts.push(log(env, email, d.id, `moved "${titleOf(next)}" to ${str(set.stage, 30)}`));
-  else if (("script" in set && set.script !== cur.script) || ("pitch" in set && set.pitch !== cur.pitch)) {
+  else if (("script" in set && set.script !== cur.script) || ("pitch" in set && set.pitch !== cur.pitch) || (d.kind === "guide" && "text" in set && set.text !== cur.text)) {
     const recent = await env.DB.prepare("SELECT id FROM work_log WHERE email = ? AND doc_id = ? AND text LIKE 'worked on%' AND created_at > ?").bind(email, d.id, now() - 3600_000).first();
     if (!recent) stmts.push(log(env, email, d.id, `worked on "${titleOf(next)}"`));
   } else if (d.kind === "line" && d.episode_id && "text" in set && set.text !== cur.text) stmts.push(...(await workedOn(env, email, d.episode_id)));

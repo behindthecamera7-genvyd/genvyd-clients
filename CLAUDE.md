@@ -505,6 +505,10 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   with its prompt onto the shot) and refuses a second episode with the same name unless `anyway`. `look_guide` reads `_Workhouse/Kit/look.md`, the
   shared look, settings and prices. Skills to share are zips in the same folder (`KIT_SKILLS`), and as `skill-<name>.md` for the connector's `team_skills`, which a member's own Claude reads and saves. None of these files go in this repo.
 - Comments can be edited by their author (`comment/:id/edit`, `edited_at`, migration 0020).
+- Good to know (`#know`, pages `#guide-<id>`): research, rules and how-tos, one doc of kind `guide` each (`data.title`, `sum`, `topic`, `ord`, `text`).
+  Pages group by `topic` in `ord` order. `text` is light Markdown drawn by `prose()` as DOM nodes only (headings, lists, tables, `>` boxes, bold, https
+  links; never HTML); tables stack on phones. Edit is a switch on the page (`editing`), older wording is kept. In the menu, on Home and on Together in
+  the simple view. The connector reads them with `good_to_know` and writes with `save_page`. The pages themselves are data: never commit them.
 - `work_rev` goes up on every change; open pages poll `state?rev=` every 12 seconds.
 - This repo is public: never commit scripts, characters, pictures or people's emails here. Content is loaded
   with a starter pack file (`{ app: "workhouse-starter", docs, files, covers }`), safe to load twice.

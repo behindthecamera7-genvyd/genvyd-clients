@@ -288,3 +288,13 @@ body.simple{--sidew:0px}body.simple #side,body.simple #tabs{display:none}body.si
 .claim{display:inline-flex;align-items:center;gap:7px;font-size:14px;font-weight:700;min-height:34px}.claim .face{width:24px;height:24px;font-size:11px}.claim.done{color:var(--ok)}.claim.mine{color:light-dark(#9a4f00,#ffb35c)}
 .whos{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:22px}.whocard{display:grid;gap:12px;align-content:start}.whocard>a{display:grid;gap:4px;color:inherit;text-decoration:none}.whocard .pic{aspect-ratio:16/9;border-radius:18px;overflow:hidden;display:grid;background:var(--fill)}.whocard .pic img{width:100%;height:100%;object-fit:cover}.whocard>.btn{justify-self:start}
 @container (max-width:520px){.wire{height:calc(100cqw*.5625 + 124px)}}.ask textarea{background:var(--field)}
+
+/* good to know */
+.know{display:grid;max-width:780px}.know a{display:flex;gap:14px;align-items:center;color:inherit;text-decoration:none;padding:14px 10px;margin-inline:-10px;border-radius:14px}.know a:hover{background:var(--fill)}.know .grow{display:grid;gap:2px;flex:1 1 0;line-height:1.4}.know strong{font-size:17px}.know .ic{color:var(--soft)}.know .ic:first-child{color:var(--sun)}
+.know.small a{padding-block:8px}.know.small strong{font-size:16px;font-weight:600}
+.sum{font-size:19px;line-height:1.45;color:var(--soft);max-width:680px}
+.prose{max-width:680px;display:grid;gap:14px;font-size:17px;line-height:1.6;overflow-wrap:anywhere}.prose h2{margin-top:18px;font-size:24px}.prose h3{margin-top:8px}.prose>:first-child{margin-top:0}
+.prose ul,.prose ol{margin:0;padding-left:24px;display:grid;gap:8px}.prose li::marker{color:var(--sun);font-weight:800}
+.prose aside{background:var(--fill);border-radius:16px;padding:16px 18px;display:grid;gap:8px}
+.prose table{border-collapse:collapse;width:100%;font-size:16px;line-height:1.45}.prose :is(th,td){text-align:left;vertical-align:top;padding:11px 14px 11px 0;border-bottom:1px solid var(--line);font-weight:400}.prose thead th{color:var(--soft);font-size:14px;font-weight:600}.prose tbody th{font-weight:700}
+@media(max-width:560px){.prose thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.prose :is(table,tbody){display:block}.prose tbody tr{display:grid;gap:4px;padding:12px 0;border-bottom:1px solid var(--line)}.prose tbody :is(th,td){display:block;border:0;padding:0}.prose td[data-of]{display:grid;grid-template-columns:122px 1fr;gap:10px}.prose td[data-of]::before{content:attr(data-of);color:var(--soft);font-size:14px;line-height:1.65}}
