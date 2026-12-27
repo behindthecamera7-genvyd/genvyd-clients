@@ -748,10 +748,46 @@
     who.onchange = guard(() => api("doc/" + t.id, { set: { who: who.value } })); ep.onchange = guard(() => api("doc/" + t.id, { episode_id: ep.value || null }));
     const d = modal("To-do", [field("What needs doing?", auto(t, "title", h("input", { value: t.data.title || "" }), note)), h("div", { class: "row" }, h("div", { class: "grow" }, field("Who", who)), h("div", { class: "grow" }, field("Due", auto(t, "due", h("input", { type: "date", value: t.data.due || "" }), note))), h("div", { class: "grow" }, field("Episode", ep))), h("h3", {}, "Talk"), talk(t.id), h("div", { class: "row end" }, btn([icon("trash"), "Move to trash"], trashIt(t, () => d.close()), "small bad"), btn("Done", () => d.close(), "hot"))]);
   }
-  const toEpisode = (d) => add("episode", { show_id: d.show_id || "", data: { title: title(d), pitch: d.data.text || "" }, then: (id) => api("doc/" + d.id, { set: { used: id } }) });
+  // ---- pick episodes: Keep, Tweak or Toss ------------------------------------
+  // A concept is an idea with data.concept. Each person gives one answer (data.keep / tweak / toss, set by the server).
+  const PARTS = [["lesson", "What kids learn"], ["text", "What happens"], ["funny", "The funny part"], ["join", "Kids join in"], ["cast", "Who's in it"]];
+  const PICK = { keep: ["heart", "Keep", "Kept"], tweak: ["draw", "Tweak", "Tweak"], toss: ["close", "Toss", "Tossed"] };
+  const isConcept = (d) => d.kind === "idea" && !!d.data.concept;
+  const concepts = () => by("idea").filter(isConcept).sort((a, b) => (a.data.ord || 0) - (b.data.ord || 0) || a.created_at - b.created_at);
+  const picked = (d, k) => (Array.isArray(d.data[k]) ? d.data[k] : []).filter((e) => S.members.some((m) => m.email === e));
+  const myPick = (d) => Object.keys(PICK).find((k) => picked(d, k).includes(S.me.email)) || "";
+  const toPick = () => concepts().filter((d) => !myPick(d) && !doc(d.data.used));
+  const pile = (d) => { const n = S.members.length; return doc(d.data.used) || picked(d, "keep").length === n ? "yes" : picked(d, "toss").length === n ? "no" : picked(d, "tweak").length ? "tweak" : picked(d, "keep").length && picked(d, "toss").length ? "split" : "wait"; };
+  const later = [];
+  /** The three buttons. Tweak opens a box first, since it needs words. */
+  function pickBtns(d, then) {
+    const key = "tweak" + d.id, mine = myPick(d), words = h("textarea", { rows: 2, maxlength: 5000, placeholder: "What should change?", "aria-label": "What should change?", value: drafts.get(key) || "", oninput: () => drafts.set(key, words.value) });
+    const send = (v) => guard(async () => { const why = v === "tweak" ? words.value.trim() : ""; if (v === "tweak" && !why) { words.focus(); return toast("Say what to change."); } bar.querySelectorAll("button").forEach((b) => { b.disabled = true; }); try { await api(`doc/${d.id}/pick`, { v: v === mine && v !== "tweak" ? "" : v, why }); drafts.delete(key); document.activeElement?.blur(); await sync(true); then?.(v); } finally { bar.querySelectorAll("button").forEach((b) => { b.disabled = false; }); } });
+    const box = h("div", { class: "stack", hidden: !drafts.get(key) }, words, h("div", { class: "row" }, btn("Send the tweak", send("tweak"), "hot"), btn("Cancel", () => { drafts.delete(key); words.value = ""; box.hidden = true; })));
+    const bar = h("div", { class: "picks", role: "group", "aria-label": "Your pick" }, Object.entries(PICK).map(([k, [ic, t]]) => h("button", { type: "button", class: "pick " + k, "aria-pressed": String(mine === k), onclick: k === "tweak" ? () => { box.hidden = false; words.focus(); } : send(k) }, icon(ic), t)));
+    return h("div", { class: "stack" }, bar, box);
+  }
+  const conceptBody = (d) => PARTS.filter(([k]) => d.data[k]).map(([k, t]) => h("div", { class: "part " + k }, h("h3", {}, t), h("p", {}, d.data[k])));
+  const whoPicked = (d) => h("div", { class: "row" }, Object.entries(PICK).flatMap(([k, [, , t]]) => picked(d, k).map((e) => h("span", { class: "said " + k }, face(e), t))));
+  const moreIdeas = () => askClaude("Get 10 more ideas", "Read good_to_know, the characters and get_ideas to see which episode ideas we kept, tweaked and tossed, and why. Rework the ones marked tweak, then add 10 new ones with save_concept that are more like the ones we kept. Do not repeat an episode or idea we already have.", "Anything special this time? (optional)");
+  function pickPage() {
+    const all = concepts(), wait = toPick().sort((a, b) => later.indexOf(a.id) - later.indexOf(b.id)), d = wait[0], mates = others().map((m) => m.name).join(" and ");
+    const row = (x) => h("article", { class: "picked" }, h("button", { type: "button", class: "open", onclick: () => ideaBox(x) }, h("strong", {}, title(x)), h("span", { class: "clamp" }, x.data.lesson || x.data.text || "")), h("div", { class: "row end" }, whoPicked(x), pile(x) === "yes" ? (doc(x.data.used) ? h("a", { class: "btn small", href: "#episode-" + x.data.used }, "Open the episode") : btn("Make it an episode", () => toEpisode(x), "small hot")) : null));
+    const group = (k, t, sub) => { const l = all.filter((x) => pile(x) === k && (myPick(x) || k === "yes" || k === "no")); return l.length ? sect(`${t} (${l.length})`, null, sub && h("p", { class: "muted" }, sub), h("div", { class: "pickedlist" }, l.map(row))) : null; };
+    return [h("div", { class: "stack" }, h("h1", {}, "Pick episodes"), h("p", { class: "muted" }, "Keep the good ones, tweak the close ones, toss the rest. Claude reads your picks before it writes more.")),
+      d ? h("section", { class: "concept", "aria-label": title(d) }, h("div", { class: "row end" }, h("span", { class: "muted" }, `${count(wait.length, "idea")} waiting on you`), wait.length > 1 && btn("Skip for now", () => { const i = later.indexOf(d.id); if (i >= 0) later.splice(i, 1); later.push(d.id); draw(); }, "small")), h("h2", {}, title(d)), conceptBody(d), others().some((m) => Object.keys(PICK).some((k) => picked(d, k).includes(m.email))) && whoPicked(d), pickBtns(d))
+        : all.length ? h("p", { class: "box" }, "You've picked them all.") : none("idea", "No episode ideas to pick from yet."),
+      group("yes", "Everyone kept these", "Ready to become episodes."), group("split", "You don't agree on these", "One keep, one toss. Talk it over inside."), group("tweak", "Needs a tweak"), group("wait", mates ? `Waiting on ${mates}` : "Waiting"),
+      moreIdeas(), all.some((x) => pile(x) === "no") && h("details", {}, h("summary", {}, `Tossed (${all.filter((x) => pile(x) === "no").length})`), h("div", { class: "pickedlist" }, all.filter((x) => pile(x) === "no").map(row)))];
+  }
+  /** One line on Home and Together while something is waiting. */
+  const pickLine = () => { const n = toPick().length; return n ? h("a", { class: "pickline", href: "#pick" }, icon("idea"), h("strong", { class: "grow" }, `${count(n, "episode idea")} to pick from`), icon("next")) : null; };
+
+  const pitchOf = (d) => (isConcept(d) ? PARTS.filter(([k]) => d.data[k]).map(([k, t]) => (k === "text" ? d.data[k] : `${t}: ${d.data[k]}`)).join("\n\n") : d.data.text || "");
+  const toEpisode = (d) => add("episode", { show_id: d.show_id || "", data: { title: title(d), pitch: pitchOf(d) }, then: (id) => api("doc/" + d.id, { set: { used: id } }) });
   function ideaBox(d) {
     const note = h("span", { class: "saved" }), show = showPick(d.show_id || ""); show.onchange = guard(() => api("doc/" + d.id, { show_id: show.value || null }));
-    const m = modal("Idea", [quiet(d, "title", note, { class: "quiet big", "aria-label": "The idea" }), quiet(d, "text", note, { placeholder: "Say more", "aria-label": "More about it" }, true), h("div", { class: "row end" }, h("div", { class: "row" }, heart(d), doc(d.data.used) ? btn("Open the episode", () => go("episode-" + d.data.used), "small") : btn("Make it an episode", () => { m.close(); setTimeout(() => toEpisode(doc(d.id) || d), 0); }, "small hot")), h("div", { css: { width: "200px" } }, show)), h("h3", {}, "Talk"), talk(d.id), h("div", {}, btn([icon("trash"), "Move to trash"], trashIt(d, () => m.close()), "small bad"))]);
+    const m = modal("Idea", [quiet(d, "title", note, { class: "quiet big", "aria-label": "The idea" }), quiet(d, "text", note, { placeholder: "Say more", "aria-label": "More about it" }, true), isConcept(d) && [PARTS.filter(([k]) => k !== "text").map(([k, t]) => field(t, quiet(d, k, note, { "aria-label": t }, true))), note, h("h3", {}, "Your pick"), pickBtns(d, () => m.close()), picked(d, "tweak").length ? h("div", {}, btn("It's fixed, vote again", guard(async () => { await flush(); await api(`doc/${d.id}/pick`, { v: "again" }); m.close(); await sync(true); }), "small")) : null], h("div", { class: "row end" }, h("div", { class: "row" }, !isConcept(d) && heart(d), doc(d.data.used) ? btn("Open the episode", () => go("episode-" + d.data.used), "small") : btn("Make it an episode", () => { m.close(); setTimeout(() => toEpisode(doc(d.id) || d), 0); }, "small hot")), h("div", { css: { width: "200px" } }, show)), h("h3", {}, "Talk"), talk(d.id), h("div", {}, btn([icon("trash"), "Move to trash"], trashIt(d, () => m.close()), "small bad"))]);
   }
   function promptBox(d) {
     const note = h("span", { class: "saved" }), show = showPick(d.show_id || ""); show.onchange = guard(() => api("doc/" + d.id, { show_id: show.value || null }));
@@ -818,21 +854,23 @@
       e ? h("a", { href: me && simple() ? "#home" : "#episode-" + e.id }, h("span", { class: "pic" }, epCover(e)), h("strong", {}, title(e)), h("span", { class: "sm muted" }, nextStep(e)[0])) : h("p", { class: "muted" }, "Nothing picked yet."),
       l.length ? h("p", { class: "sm" }, `Making now: ${l.map((s) => s.data.what || "a shot").join(", ")}`) : null, me && btn(e ? "Switch" : "Pick something", pickFocus, "small"));
   }
-  const together = () => [h("h1", {}, "Together"), h("div", { class: "whos" }, S.members.map(whoCard)), sect("Ideas", null, h("div", {}, quickAdd("Type an idea. Bad ones count.", "idea-simple", (v) => ({ kind: "idea", show_id: focusOf(S.me.email)?.show_id || null, data: { title: v } })), h("div", { class: "news" }, by("idea").filter((d) => !doc(d.data.used)).sort((a, b) => b.created_at - a.created_at).slice(0, 5).map((d) => h("button", { type: "button", onclick: () => ideaBox(d) }, face(d.created_by), h("span", {}, title(d))))))), knowBox(), sect("Chat", null, h("div", { class: "narrow" }, talk("chat", null, "Message everyone"), h("span", { id: "chatend" })))];
+  const together = () => [h("h1", {}, "Together"), pickLine(), h("div", { class: "whos" }, S.members.map(whoCard)), sect("Ideas", null, h("div", {}, quickAdd("Type an idea. Bad ones count.", "idea-simple", (v) => ({ kind: "idea", show_id: focusOf(S.me.email)?.show_id || null, data: { title: v } })), h("div", { class: "news" }, by("idea").filter((d) => !doc(d.data.used) && !isConcept(d)).sort((a, b) => b.created_at - a.created_at).slice(0, 5).map((d) => h("button", { type: "button", onclick: () => ideaBox(d) }, face(d.created_by), h("span", {}, title(d))))))), knowBox(), sect("Chat", null, h("div", { class: "narrow" }, talk("chat", null, "Message everyone"), h("span", { id: "chatend" })))];
   function simplePage(r) {
     if (r.key === "together" || r.key === "chat") { ls.set("chat", String(Math.max(0, ...comments("chat").map((c) => c.id)))); return together(); }
     if (r.key === "people") return pages.people();
+    if (r.key === "pick") return pickPage();
     if (r.key === "know") return pages.know();
     if (r.key === "guide") { const d = doc(r.id); return d?.kind === "guide" ? guidePage(d) : null; }
     if (r.key === "episode") { const d = doc(r.id); return d?.kind === "episode" ? simpleEpisode(d, r.tab, "episode-" + d.id) : null; }
     if (r.key === "file") { const f = doc(r.id), e = doc(f?.episode_id); setTimeout(() => openFile(r.id), 0); return e ? simpleEpisode(e, "make", "episode-" + e.id) : together(); }
     if (r.key === "character") { const d = doc(r.id); return d?.kind === "character" ? characterPage(d) : null; }
     const e = focusOf(S.me.email);
-    return e ? simpleEpisode(e, TABS3[r.key] ? r.key : r.tab, "home") : [h("h1", {}, `Hey ${S.me.name}`), none("episode", "Pick the one thing you want to work on. Everything else stays out of the way.", "Pick an episode", pickFocus)];
+    return e ? [pickLine(), simpleEpisode(e, TABS3[r.key] ? r.key : r.tab, "home")] : [h("h1", {}, `Hey ${S.me.name}`), pickLine(), none("episode", "Pick the one thing you want to work on. Everything else stays out of the way.", "Pick an episode", pickFocus)];
   }
   const TABS3 = { write: 1, see: 1, make: 1 };
 
   const pages = {
+    pick: pickPage,
     home() {
       const shows = by("show"), eps = by("episode").filter((e) => e.data.stage !== "Done").sort((a, b) => b.updated_at - a.updated_at), mine = by("task").filter((t) => !t.data.done && (!t.data.who || t.data.who === S.me.email)).sort((a, b) => (a.data.due || "9").localeCompare(b.data.due || "9"));
       if (newsFrom === null) newsFrom = Number(ls.get("news") || 0);
@@ -840,7 +878,7 @@
       if (!shows.length) return [h("h1", {}, `Hey ${S.me.name}`), none("shows", "Everything lives inside a show. Make one, then fill it with episodes, characters and pictures.", "New show", () => add("show"))];
       const e = eps[0], done = newest(files(isFinal)).slice(0, 8);
       const hero = e && (() => { const [msg, tab, label] = nextStep(e); return h("section", { class: "hero" }, h("a", { class: "pic", href: `#episode-${e.id}`, "aria-label": title(e) }, epCover(e)), h("div", { class: "stack" }, h("p", { class: "muted" }, "Pick up where you left off"), h("h2", {}, title(e)), h("div", { class: "row" }, showTag(e.show_id), steps(e), h("span", { class: "sm muted" }, STAGES[stageNo(e)])), h("p", {}, msg), h("div", { class: "row" }, h("a", { class: "btn hot", href: `#episode-${e.id}/${tab}` }, label), eps[1] && h("a", { class: "btn", href: "#show-all/episodes" }, `See all ${eps.length} in the works`)))); })();
-      return [h("h1", {}, `Hey ${S.me.name}`), hero, h("div", { class: "two homecols" }, h("div", { class: "stack gap" }, S.members.length > 1 ? sect("Who's on what", null, h("div", { class: "whos" }, S.members.map(whoCard))) : null, sect("Shows", null, h("div", { class: "cards trio" }, shows.map(showCard))), done.length ? sect("Watch", null, grid(done)) : null),
+      return [h("h1", {}, `Hey ${S.me.name}`), pickLine(), hero, h("div", { class: "two homecols" }, h("div", { class: "stack gap" }, S.members.length > 1 ? sect("Who's on what", null, h("div", { class: "whos" }, S.members.map(whoCard))) : null, sect("Shows", null, h("div", { class: "cards trio" }, shows.map(showCard))), done.length ? sect("Watch", null, grid(done)) : null),
         h("div", { class: "stack gap" }, sect("Your to-dos", h("a", { href: "#todo" }, "See all"), h("div", {}, taskAdd(), mine.slice(0, 5).map(taskRow), !mine.length && h("p", { class: "muted sm pad8" }, "Nothing waiting on you."))),
           knowBox(), noteLog(), sect("What's new", null, h("div", { class: "news" }, S.log.slice(0, 8).map((l) => newsRow(l, l.id > newsFrom && l.email !== S.me.email)), !S.log.length && h("p", { class: "muted sm" }, "Everything you all do shows up here.")))))];
     },
@@ -937,7 +975,7 @@
   const tabs = (base, list, on) => h("nav", { class: "tabs", "aria-label": "Inside this page" }, list.map(([k, t, n]) => h("a", { class: "t-" + k, href: `#${base}/${k}`, "aria-current": k === on ? "page" : null }, t, n ? h("span", {}, String(n)) : null)));
   function showPage(s, tab) {
     const all = !s, inn = (d) => all || d.show_id === s.id, kit = s ? { show_id: s.id } : {}, base = s ? "show-" + s.id : "show-all";
-    const l = { episodes: by("episode").filter(inn), characters: by("character").filter(inn), files: files(inn), ideas: by("idea").filter(inn), prompts: by("prompt").filter(inn) };
+    const l = { episodes: by("episode").filter(inn), characters: by("character").filter(inn), files: files(inn), ideas: by("idea").filter((d) => inn(d) && !isConcept(d)), prompts: by("prompt").filter(inn) };
     const list = [["episodes", "Episodes"], ["characters", "Characters"], ["files", "Files"], ["ideas", "Ideas"], ["prompts", "Prompts"]].map(([k, t]) => [k, t, l[k].length]);
     if (s) list.push(["about", "About", comments(s.id).filter((c) => !c.done).length]);
     if (!list.some((x) => x[0] === tab)) tab = "episodes";
@@ -1533,15 +1571,15 @@
       const k = JSON.stringify(["simple", r.key, fresh, notes, S.members.map((m) => [m.email, m.name, S.now - m.last_seen < 45000])]); if (head.k === k) return; head.k = k;
       const mineOn = r.key === "home" || !!TABS3[r.key];
       $("#side").replaceChildren(); $("#tabs").replaceChildren();
-      $("#bar").replaceChildren(h("a", { class: "logo", href: "#home", "aria-label": "The Workhouse" }, h("img", { src: "/workhouse/icon.svg", alt: "", width: 34, height: 34 }), h("span", {}, "The Workhouse")), h("nav", { "aria-label": "Main" }, item("home", icon("episode"), "My episode", mineOn, notes), item("together", icon("chat"), "Together", ["together", "chat", "know", "guide"].includes(r.key), fresh)), h("button", { type: "button", class: "full", onclick: () => setView("full") }, "Full view"), h("a", { class: "here", href: "#people", "aria-label": "People and settings" }, faces()));
+      $("#bar").replaceChildren(h("a", { class: "logo", href: "#home", "aria-label": "The Workhouse" }, h("img", { src: "/workhouse/icon.svg", alt: "", width: 34, height: 34 }), h("span", {}, "The Workhouse")), h("nav", { "aria-label": "Main" }, item("home", icon("episode"), "My episode", mineOn, notes), item("together", icon("chat"), "Together", ["together", "chat", "know", "guide", "pick"].includes(r.key), fresh)), h("button", { type: "button", class: "full", onclick: () => setView("full") }, "Full view"), h("a", { class: "here", href: "#people", "aria-label": "People and settings" }, faces()));
       return;
     }
     const inShow = r.key === "shows" || r.key === "show" || r.key === "episode" || r.key === "character" || r.key === "file";
-    const k = JSON.stringify([r, here, fresh, todo, news, by("show").map((s) => [s.id, title(s), s.data.cover]), S.members.map((m) => [m.email, m.name, S.now - m.last_seen < 45000])]);
+    const k = JSON.stringify([r, here, fresh, todo, news, toPick().length, by("show").map((s) => [s.id, title(s), s.data.cover]), S.members.map((m) => [m.email, m.name, S.now - m.last_seen < 45000])]);
     if (head.k === k) return; head.k = k;
     $("#side").replaceChildren(h("a", { class: "logo", href: "#home" }, h("img", { src: "/workhouse/icon.svg", alt: "", width: 38, height: 38 }), "The Workhouse"),
       h("button", { type: "button", class: "newbtn", onclick: () => upload(ctx()) }, icon("up"), "Upload"), h("button", { type: "button", class: "newbtn soft", onclick: addMenu }, icon("plus"), "Add something else"), h("button", { type: "button", class: "searchbtn", onclick: finder }, icon("search"), "Search", h("kbd", {}, "/")),
-      h("nav", { "aria-label": "Main" }, item("home", icon("home"), "Home", r.key === "home", news), item("chat", icon("chat"), "Chat", r.key === "chat", fresh), item("todo", icon("todo"), "To-dos", r.key === "todo", todo), item("know", icon("book"), "Good to know", r.key === "know" || r.key === "guide"),
+      h("nav", { "aria-label": "Main" }, item("home", icon("home"), "Home", r.key === "home", news), item("chat", icon("chat"), "Chat", r.key === "chat", fresh), item("todo", icon("todo"), "To-dos", r.key === "todo", todo), item("pick", icon("idea"), "Pick episodes", r.key === "pick", toPick().length), item("know", icon("book"), "Good to know", r.key === "know" || r.key === "guide"),
         h("p", {}, "Shows"), by("show").map((s) => item("show-" + s.id, h("span", { class: "chip" }, pic(doc(s.data.cover)) || blank(s.id, "shows")), title(s), here === s.id)), item("show-all/episodes", icon("shows"), "All shows", r.id === "all"), h("button", { type: "button", onclick: () => add("show") }, icon("plus"), h("span", {}, "New show"))),
       h("button", { type: "button", class: "me", onclick: () => setView("simple") }, icon("star"), h("span", {}, "Simple view")), h("a", { class: "me", href: "#people", "aria-current": r.key === "people" ? "page" : null }, h("span", { class: "here" }, faces()), h("span", {}, "People and settings")));
     $("#bar").replaceChildren(h("a", { class: "logo", href: "#home" }, h("img", { src: "/workhouse/icon.svg", alt: "", width: 34, height: 34 }), "The Workhouse"), ibtn("search", "Search", finder), h("a", { class: "here", href: "#people", "aria-label": "People and settings" }, faces()));

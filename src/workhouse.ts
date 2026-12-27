@@ -56,7 +56,7 @@ export const LABEL: Record<string, string> = { show: "show", episode: "episode",
 /** Fields whose old wording is kept, so nobody's writing is ever lost. */
 const KEEP = ["script", "pitch", "prompt", "text", "about", "wire"];
 /** Set by the server only. */
-const LOCKED = ["path", "parts", "size", "mime", "thumb", "yes", "no", "maker", "makerAt"];
+const LOCKED = ["path", "parts", "size", "mime", "thumb", "yes", "no", "maker", "makerAt", "keep", "tweak", "toss"];
 /** "I'm making this" lasts two days, so a forgotten one does not block the other person. */
 export const CLAIM_FOR = 2 * 24 * 3600_000;
 const IMPORT_HOSTS = ["d8j0ntlcm91z4.cloudfront.net", "d2ol7oe51mr4n9.cloudfront.net"];
@@ -340,6 +340,7 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
       ]);
       return json({ ok: true, on: !has });
     }
+    if (act === "pick") return json(await pickIdea(env, email, d, b));
     if (act === "verdict") {
       // Approve or ask for changes, one answer per person. A new version is a new file, so it starts fresh.
       if (d.kind !== "file") throw new Fail(400, "Only files can be approved.");
@@ -560,6 +561,27 @@ export async function bulk(env: WorkEnv, email: string, b: Data): Promise<Respon
   await env.DB.batch([...stmts, ...(b.quiet ? [] : await workedOn(env, email, ep.id)), bump(env)]);
   return json({ ok: true });
 }
+
+const PICKS = ["keep", "tweak", "toss"];
+/** Keep, tweak or toss an episode idea, one answer per person. "again" clears everyone's so a reworked one gets a fresh vote. */
+export async function pickIdea(env: WorkEnv, email: string, d: Doc, b: Data): Promise<{ ok: true }> {
+  if (d.kind !== "idea") throw new Fail(400, "Only ideas can be picked.");
+  const v = str(b.v, 10), why = str(b.why, 5000);
+  if (v && v !== "again" && !PICKS.includes(v)) throw new Fail(400, "Pick keep, tweak or toss.");
+  if (v === "tweak" && !why) throw new Fail(400, "Say what to change.");
+  // Done inside one UPDATE, so two people picking at the same moment never wipe each other's answer.
+  const others = (k: string) => `(SELECT json_group_array(value) FROM (SELECT value FROM json_each(COALESCE(json_extract(data, '$.${k}'), '[]')) WHERE value <> ?1${v === k ? " UNION ALL SELECT ?1" : ""}))`;
+  const set = v === "again" ? "json_remove(data, '$.keep', '$.tweak', '$.toss')" : `json_set(data, ${PICKS.map((k) => `'$.${k}', json(${others(k)})`).join(", ")})`;
+  const did: Record<string, string> = { keep: "wants to keep", tweak: "wants to tweak", toss: "tossed", again: "put back up for a vote:" };
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE work_docs SET data = ${set}, updated_by = ?1, updated_at = ?2 WHERE id = ?3`).bind(email, now(), d.id),
+    ...(why ? [env.DB.prepare("INSERT INTO work_comments (doc_id, email, body, timecode, created_at) VALUES (?, ?, ?, NULL, ?)").bind(d.id, email, why, now())] : []),
+    ...(v ? [log(env, email, d.id, `${did[v]} "${titleOf(JSON.parse(d.data))}"${why ? `: ${why.slice(0, 200)}` : ""}`)] : []), bump(env),
+  ]);
+  return { ok: true };
+}
+/** "kept by A; tweak asked by B", for Claude to learn from. */
+export const picksOf = (data: Data, who: (e: unknown) => string) => ([["keep", "kept by"], ["tweak", "tweak asked by"], ["toss", "tossed by"]] as const).map(([k, t]) => (Array.isArray(data[k]) && (data[k] as unknown[]).length ? `${t} ${(data[k] as unknown[]).map(who).join(" and ")}` : "")).filter(Boolean).join("; ");
 
 export async function save(env: WorkEnv, email: string, d: Doc, b: Data): Promise<Response> {
   const cur = JSON.parse(d.data) as Data;
@@ -792,7 +814,7 @@ async function workFeed(env: WorkEnv): Promise<void> {
   for (const [id, l] of [...groups].sort((a, b) => b[1][b[1].length - 1].created_at - a[1][a[1].length - 1].created_at)) out.push(`### ${where(id)}`, ...l.map((c) => `- ${who(c.email)}, ${day(c.created_at)}${c.timecode != null ? `, at ${Math.floor(c.timecode / 60)}:${String(Math.floor(c.timecode % 60)).padStart(2, "0")}` : ""}: ${one(c.body)}`));
   out.push("", "## Chat, last 40", ...said(0).filter((c) => c.doc_id === "chat").slice(-40).map((c) => `- ${who(c.email)}, ${day(c.created_at)}: ${one(c.body)}`), "");
   out.push("## Open to-dos", ...docs.filter((d) => d.kind === "task" && !d.data.done).map((d) => `- ${titleOf(d.data)}${d.data.who ? ` (${who(d.data.who)})` : ""}${d.data.due ? `, due ${d.data.due}` : ""}`), "");
-  out.push("## Ideas", ...docs.filter((d) => d.kind === "idea").sort((a, b) => b.created_at - a.created_at).map((d) => `- ${who(d.created_by)}, ${day(d.created_at)}: ${titleOf(d.data)}${d.data.text && d.data.text !== d.data.title ? `. ${one(d.data.text)}` : ""}${t.work_votes.some((v) => v.doc_id === d.id) ? ` [liked by ${t.work_votes.filter((v) => v.doc_id === d.id).map((v) => who(v.email)).join(", ")}]` : ""}`), "");
+  out.push("## Ideas", ...docs.filter((d) => d.kind === "idea").sort((a, b) => b.created_at - a.created_at).map((d) => `- ${who(d.created_by)}, ${day(d.created_at)}: ${titleOf(d.data)}${d.data.text && d.data.text !== d.data.title ? `. ${one(d.data.text)}` : ""}${picksOf(d.data, who) ? ` [${picksOf(d.data, who)}]` : ""}${t.work_votes.some((v) => v.doc_id === d.id) ? ` [liked by ${t.work_votes.filter((v) => v.doc_id === d.id).map((v) => who(v.email)).join(", ")}]` : ""}`), "");
   out.push("## Episodes", ...docs.filter((d) => d.kind === "episode").sort((a, b) => b.updated_at - a.updated_at).map((d) => `- ${where(d.id)}: ${d.data.stage || "Idea"}, started by ${who(d.created_by)}, last changed ${day(d.updated_at)}${d.data.pitch ? `. ${one(d.data.pitch).slice(0, 400)}` : ""}`), "");
   out.push("## What happened lately", ...t.work_log.slice(-120).reverse().map((l) => `- ${day(l.created_at)} ${who(l.email)} ${one(l.text)}`), "");
   await mkdirs(env, FEED_DIR);

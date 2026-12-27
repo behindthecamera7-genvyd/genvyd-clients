@@ -11,8 +11,7 @@
  */
 import {
   type WorkEnv, type Doc, CLAIM_FOR, type Data, type Member, Fail, ID, KINDS, LABEL, TYPES, KIT_DIR,
-  bulk, bump, claim, cleanData, importFile, extOf, getDoc, insert, link, log, media, nasHeaders, nasUrl, newId, now, readText, save, str, titleOf, view,
-} from "./workhouse";
+  bulk, bump, claim, cleanData, importFile, extOf, getDoc, insert, link, log, media, nasHeaders, nasUrl, newId, now, readText, save, str, titleOf, view, picksOf, pickIdea } from "./workhouse";
 
 const HOUR = 3600_000;
 const ACCESS_FOR = HOUR;
@@ -331,8 +330,8 @@ const TOOLS: Record<string, Tool> = {
     },
   },
   get_ideas: {
-    title: "Read the ideas and chat", description: "Every idea with who added it, and the last messages in the group chat.", props: more,
-    async run(env) { const who = await names(env); return `# Ideas\n${(await rows(env, "kind = 'idea' ORDER BY created_at DESC")).map((d) => `- ${head(d)}, by ${who(d.created_by)}${d.data.text ? `. ${d.data.text}` : ""}`).join("\n") || "None yet."}\n\n# Chat${(await said(env, "chat")) || "\nNothing yet."}`; },
+    title: "Read the ideas and chat", description: "Every idea with who added it, who kept, tweaked or tossed it and why, and the last messages in the group chat.", props: more,
+    async run(env) { const who = await names(env), all = await rows(env, "kind = 'idea' ORDER BY created_at DESC"), said1 = (await env.DB.prepare("SELECT c.doc_id, c.email, c.body FROM work_comments c JOIN work_docs d ON d.id = c.doc_id WHERE d.kind = 'idea' AND d.deleted = 0 ORDER BY c.id").all<{ doc_id: string; email: string; body: string }>()).results; return `# Ideas\n${all.map((d) => `- ${head(d)}, by ${who(d.created_by)}${picksOf(d.data, (e) => who(String(e))) ? ` [${picksOf(d.data, (e) => who(String(e)))}]` : d.data.concept ? " [nobody has picked yet]" : ""}${d.data.lesson ? `. Lesson: ${d.data.lesson}` : ""}${d.data.text ? `. ${d.data.text}` : ""}${said1.filter((c) => c.doc_id === d.id).map((c) => `\n  ${who(c.email)} said: ${c.body}`).join("")}`).join("\n") || "None yet."}\n\n# Chat${(await said(env, "chat")) || "\nNothing yet."}`; },
   },
   wireframe_guide: {
     title: "How to make a wireframe episode", description: "Read this before save_wireframe. How the shows are made, and the simple text format for a rough cartoon that plays in the Workhouse.", props: more,
@@ -461,6 +460,18 @@ const TOOLS: Record<string, Tool> = {
   save_idea: {
     title: "Add an idea", description: "Adds an idea for an episode or a show.", write: true, need: ["title"], props: { title: S("The idea in one line"), text: S("More about it (optional)"), show_id: S("Which show (optional)") },
     run: (env, me, a) => addOne(env, me, "idea", a.show_id, { title: a.title, text: a.text }),
+  },
+  save_concept: {
+    title: "Add an episode concept to pick from", write: true, need: ["title"],
+    description: "Puts one episode concept on the Pick episodes page, where each person taps Keep, Tweak or Toss. Read get_ideas first: make more like what was kept, fix what people said about tweaks, never repeat a title. To rework one someone asked to tweak, pass its idea_id: it goes back up for a fresh vote.",
+    props: { title: S("Episode title a small child can say"), lesson: S("The one thing kids learn, in one sentence"), plot: S("What happens: the problem, the wrong guess, how the lesson fixes it"), funny: S("The running joke or the funniest moment"), join: S("The moment kids at home answer or do something"), cast: S("Which characters are in it"), show_id: S("Which show"), idea_id: S("Only to rework one that is already there") },
+    async run(env, me, a) {
+      const data = { title: a.title, lesson: a.lesson, text: a.plot, funny: a.funny, join: a.join, cast: a.cast };
+      if (!a.idea_id) { if (!a.plot || !a.lesson) throw new Fail(400, "A new concept needs a lesson and a plot."); return addOne(env, me, "idea", a.show_id, { ...data, concept: "yes" }); }
+      const d = await need(env, a.idea_id, "idea"), set = cleanData(Object.fromEntries(Object.entries(data).filter((x) => typeof x[1] === "string" && x[1])));
+      await save(env, me.email, await getDoc(env, d.id), { set }); await pickIdea(env, me.email, await getDoc(env, d.id), { v: "again" });
+      return `Reworked ${titleOf({ ...d.data, ...set })} [id ${d.id}] and put it back up for a vote. ${SEE}`;
+    },
   },
   save_prompt: {
     title: "Save a prompt", description: "Saves a prompt that worked, for everyone to reuse.", write: true, need: ["title", "prompt"], props: { title: S("What it makes"), prompt: S("The prompt"), model: S("Which tool or model (optional)"), notes: S("What worked and what did not (optional)"), show_id: S("Which show (optional)") },

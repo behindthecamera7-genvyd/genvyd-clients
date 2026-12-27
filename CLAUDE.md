@@ -509,6 +509,10 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   Pages group by `topic` in `ord` order. `text` is light Markdown drawn by `prose()` as DOM nodes only (headings, lists, tables, `>` boxes, bold, https
   links; never HTML); tables stack on phones. Edit is a switch on the page (`editing`), older wording is kept. In the menu, on Home and on Together in
   the simple view. The connector reads them with `good_to_know` and writes with `save_page`. The pages themselves are data: never commit them.
+- Pick episodes (`#pick`, `pickPage()`): a concept is an `idea` with `data.concept` plus `lesson`, `text` (the plot), `funny`, `join`, `cast`, `ord`. Each person
+  answers Keep, Tweak (needs words, saved as a comment) or Toss through `POST doc/:id/pick` {v, why}; answers sit in `data.keep/tweak/toss` (server only) and
+  `v: "again"` clears them for a new vote. Concepts stay out of the Ideas tab. The feed file and the connector's `get_ideas` show the picks and reasons, and
+  `save_concept` adds one or, with `idea_id`, reworks one. The concepts themselves are data: never commit them.
 - `work_rev` goes up on every change; open pages poll `state?rev=` every 12 seconds.
 - This repo is public: never commit scripts, characters, pictures or people's emails here. Content is loaded
   with a starter pack file (`{ app: "workhouse-starter", docs, files, covers }`), safe to load twice.
