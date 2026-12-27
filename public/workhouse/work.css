@@ -310,3 +310,14 @@ body.simple{--sidew:0px}body.simple #side,body.simple #tabs{display:none}body.si
 .pickedlist{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr))}.picked{background:var(--fill);border-radius:16px;padding:14px 16px;display:grid;gap:10px;align-content:space-between}.picked .btn:not(.hot){background:var(--bg)}
 .said{display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:600}.said .face{width:26px;height:26px;font-size:12px}
 .pickline{display:flex;align-items:center;gap:11px;background:var(--sun);color:var(--purple);border-radius:16px;padding:12px 16px;text-decoration:none;max-width:780px}
+
+/* the engine: six steps, one thing to do */
+.engine{display:grid;gap:16px;border:2px solid var(--line);border-radius:22px;padding:18px 20px;max-width:940px}
+.engine .ask{padding:14px 16px}.engine details summary{cursor:pointer}
+.six{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+.six li{display:grid;justify-items:center;gap:6px;text-align:center;font-size:14px;color:var(--soft)}
+.six b{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:var(--fill2);color:var(--ink);font:800 15px/1 var(--head)}
+.six .did b{background:var(--ok);color:var(--bg)}.six .here{color:var(--ink);font-weight:700}.six .here b{background:var(--sun);color:var(--purple)}
+.okrow{align-items:end}.okrow .f{flex:1 1 170px;max-width:300px}
+.meter{gap:7px}.meter .bar{height:12px;border-radius:9px;background:var(--fill2);overflow:hidden}.meter .bar i{display:block;height:100%;background:var(--sun);border-radius:9px}
+@media(max-width:560px){.engine{padding:16px 14px}.six{grid-template-columns:repeat(3,1fr);gap:12px 6px}}

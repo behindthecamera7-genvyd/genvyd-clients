@@ -13,7 +13,7 @@ Client review portal for Genvyd. Separate from the marketing site (`genvyd-websi
   token, so only the Worker can read it. The Worker proxies media with Range support.
 - `public/`: plain HTML, CSS, JS. No build step. Hash routing.
 - `migrations/`: D1 schema. `npm run deploy` applies migrations then deploys.
-  0002 campaigns, 0003 item_tags, 0004 notify_state, 0005 files/views/email_alerts, 0006 members.welcomed_at, 0007 hidden, 0008 copy_items/copy_campaigns, 0009 rebuilds item_status to allow the 'rejected' (No) status, 0010 copy_items.ad_path/source + copy_imports, 0011 file_ids/file_renames + comments.parent_id, 0012 copy_items.card, 0013 campaign_summaries + campaign_events (append only), 0014 campaign_summaries.covered, 0015 results_views, 0016 invoices + portal_settings, 0017 invoices.stripe_* + stripe_state, 0018 files.held/released_at/released_by, 0019 to 0022 Workhouse. All keep existing data.
+  0002 campaigns, 0003 item_tags, 0004 notify_state, 0005 files/views/email_alerts, 0006 members.welcomed_at, 0007 hidden, 0008 copy_items/copy_campaigns, 0009 rebuilds item_status to allow the 'rejected' (No) status, 0010 copy_items.ad_path/source + copy_imports, 0011 file_ids/file_renames + comments.parent_id, 0012 copy_items.card, 0013 campaign_summaries + campaign_events (append only), 0014 campaign_summaries.covered, 0015 results_views, 0016 invoices + portal_settings, 0017 invoices.stripe_* + stripe_state, 0018 files.held/released_at/released_by, 0019 to 0023 Workhouse. All keep existing data.
 
 ## Roles
 
@@ -513,6 +513,12 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   answers Keep, Tweak (needs words, saved as a comment) or Toss through `POST doc/:id/pick` {v, why}; answers sit in `data.keep/tweak/toss` (server only) and
   `v: "again"` clears them for a new vote. Concepts stay out of the Ideas tab. The feed file and the connector's `get_ideas` show the picks and reasons, and
   `save_concept` adds one or, with `idea_id`, reworks one. The concepts themselves are data: never commit them.
+- Engine (`src/engine.ts`, `engineCard()`, migration 0023 `work_takes`): takes an episode from script to finished cut in six steps. The person's own Claude
+  does the work through the connector: `next_step` names the one next job (or who it waits for), `start_episode` turns a concept into an episode, `start_take` /
+  `finish_take` wrap every paid clip, `save_cut` saves the result. Money rules: only the page can approve (`POST doc/:id/run` {v: go / stop, cap}, `data.run`, server
+  only), it covers that person's own credits, the cap is checked inside the INSERT, and `planSig()` (wireframe plus shots, not prompts) makes an approval lapse when
+  the plan changes. Three bad tries at a shot and it asks a person; a new OK gives fresh tries. The clip tool is just words and a price (`data.clips`, `data.rate`).
+  `data.element` on a character is its Higgsfield element id, good only in the account that made it.
 - `work_rev` goes up on every change; open pages poll `state?rev=` every 12 seconds.
 - This repo is public: never commit scripts, characters, pictures or people's emails here. Content is loaded
   with a starter pack file (`{ app: "workhouse-starter", docs, files, covers }`), safe to load twice.

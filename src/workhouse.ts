@@ -11,6 +11,7 @@
  */
 
 import { connectPage } from "./connect";
+import { approveRun, markStale } from "./engine";
 
 export type WorkEnv = {
   /** The address people connect their Claude to, and its full origin when testing on this computer. */
@@ -37,7 +38,7 @@ export type Data = Record<string, unknown>;
 type Part = { p: string; s: number };
 
 export const WORK_DIR = "_Workhouse";
-const WORK_TABLES = ["work_members", "work_docs", "work_versions", "work_comments", "work_votes", "work_log", "work_rev"];
+const WORK_TABLES = ["work_members", "work_docs", "work_versions", "work_comments", "work_votes", "work_log", "work_takes", "work_rev"];
 const DROP_DIR = "Drop big files here";
 /** Claude puts finished files here, each with a small .json beside it saying where it belongs. */
 const INBOX_DIR = "From Claude";
@@ -56,7 +57,7 @@ export const LABEL: Record<string, string> = { show: "show", episode: "episode",
 /** Fields whose old wording is kept, so nobody's writing is ever lost. */
 const KEEP = ["script", "pitch", "prompt", "text", "about", "wire"];
 /** Set by the server only. */
-const LOCKED = ["path", "parts", "size", "mime", "thumb", "yes", "no", "maker", "makerAt", "keep", "tweak", "toss"];
+const LOCKED = ["path", "parts", "size", "mime", "thumb", "yes", "no", "maker", "makerAt", "keep", "tweak", "toss", "run"];
 /** "I'm making this" lasts two days, so a forgotten one does not block the other person. */
 export const CLAIM_FOR = 2 * 24 * 3600_000;
 const IMPORT_HOSTS = ["d8j0ntlcm91z4.cloudfront.net", "d2ol7oe51mr4n9.cloudfront.net"];
@@ -330,6 +331,7 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
       ]);
       return json({ ok: true });
     }
+    if (act === "run") return json(await approveRun(env, me, d, b));
     if (act === "claim") return json(await claim(env, me, d, b.on !== false));
     if (act === "vote") {
       const has = await env.DB.prepare("SELECT 1 FROM work_votes WHERE doc_id = ? AND email = ?").bind(d.id, email).first();
@@ -484,13 +486,15 @@ async function state(env: WorkEnv, url: URL, me: Member, admin: boolean): Promis
   const rev = (revR.results[0] as { n: number }).n;
   const base = { rev, now: now(), me: { email: me.email, name: me.name, alerts: !!me.alerts, admin, view: me.view || "" }, mail: !!(env.CLIENT_NOTIFY_FROM && env.RESEND_API_KEY), members: memR.results };
   if (rev === known) return json({ ...base, same: true });
-  const [docs, comments, votes, logs] = await env.DB.batch([
+  const [docs, comments, votes, logs, takes] = await env.DB.batch([
     env.DB.prepare("SELECT * FROM work_docs WHERE deleted = 0 ORDER BY created_at"),
     env.DB.prepare("SELECT * FROM (SELECT * FROM work_comments ORDER BY id DESC LIMIT 3000) ORDER BY id"),
     env.DB.prepare("SELECT * FROM work_votes"),
     env.DB.prepare("SELECT * FROM work_log ORDER BY id DESC LIMIT 60"),
+    env.DB.prepare("SELECT * FROM work_takes ORDER BY created_at DESC LIMIT 1000"),
   ]);
-  return json({ ...base, docs: (docs.results as Doc[]).map(view).filter((d) => d.kind !== "note" || d.created_by === me.email || d.data.to === me.email), comments: comments.results, votes: votes.results, log: logs.results });
+  const all = (docs.results as Doc[]).map(view); markStale(all);
+  return json({ ...base, docs: all.filter((d) => d.kind !== "note" || d.created_by === me.email || d.data.to === me.email), comments: comments.results, votes: votes.results, log: logs.results, takes: takes.results });
 }
 
 /** "Check this out": a note to one person, with the thing it is about. It waits at the top of their Workhouse until they open it. */

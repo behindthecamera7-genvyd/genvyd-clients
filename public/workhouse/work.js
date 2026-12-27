@@ -728,6 +728,7 @@
     const l = shots(e.id), bare = l.filter((s) => !doc(s.data.file)).length;
     if (!scriptOf(e)) return ["Next: write the script", "script", "Open the script"];
     if (!l.length) return ["Next: break the script into shots", "shots", "Open the storyboard"];
+    if (e.data.wire && !videos(e).length && (!e.data.run?.on || e.data.run.stale)) return ["The plan is ready for your OK", "wire", "Watch the wireframe"];
     if (bare) return [`${bare} of ${l.length} shots still need a picture or clip`, "shots", "Open the storyboard"];
     return ["Every shot has a picture or clip. Next: edit it together", "files", "Open the files"];
   }
@@ -802,6 +803,45 @@
   const VIEW = { get: (k, d) => ls.get("v-" + k) || d, set: (k, v) => { ls.set("v-" + k, v); draw(); } };
   let newsFrom = null;
 
+  // ---- the engine: one episode from script to finished cut ----------------
+  // Claude does the work through the connector (next_step). The only thing decided here is the OK to spend, with a limit.
+  const SIX = ["Script", "Storyboard", "Wireframe", "Your OK", "Clips", "The cut"];
+  const takesFor = (id) => (S.takes || []).filter((t) => t.episode_id === id);
+  const isClip = (s) => { const f = doc(s.data.file); return !!f && isVid(f); };
+  const round = (n) => Math.round(n * 100) / 100;
+  function engineAt(e) {
+    const l = shots(e.id), r = e.data.run, on = r && r.on && !r.stale;
+    return videos(e).length ? 6 : !scriptOf(e) ? 0 : !l.length ? 1 : !e.data.wire ? 2 : !on ? 3 : l.some((s) => !isClip(s)) ? 4 : 5;
+  }
+  function engineCard(e) {
+    if (ekind(e) === "intro" || e.data.stage === "Done") return null;
+    const at = engineAt(e); if (at === 6 && !e.data.run) return null; // made by hand, nothing to run
+    const l = shots(e.id), r = e.data.run, t = takesFor(e.id), used = round(t.reduce((n, x) => n + x.credits, 0)), made = l.filter(isClip).length, T = title(e), base = "#episode-" + e.id;
+    const run = (head, extra = "") => askClaude(head, `Run the engine on my episode "${T}" (id ${e.id}). Call next_step, do what it says, and keep going until it says it is waiting for a person.${extra}`);
+    const okForm = () => {
+      const secs = l.reduce((n, s) => n + Math.max(4, Number(s.data.secs) || 4), 0), key = "cap" + e.id, rate = () => Number(e.data.rate) > 0 ? Number(e.data.rate) : 1, guess = () => Math.max(1, Math.ceil(secs * rate() * 1.3) + used);
+      const cap = h("input", { type: "number", min: "1", max: "20000", step: "1", inputmode: "numeric", value: drafts.get(key) || String(guess()), oninput: () => drafts.set(key, cap.value) });
+      const sum = h("p", {}), say = () => { sum.textContent = `${count(l.length, "shot")}, ${secs} seconds of video. At ${rate()} ${rate() === 1 ? "credit" : "credits"} a second that is ${round(secs * rate())} credits with no retakes. The limit leaves room for some.`; }; say();
+      const price = h("input", { type: "number", min: "0.1", step: "0.05", inputmode: "decimal", value: String(rate()), onchange: guard(async () => { const v = Number(price.value); if (!(v > 0)) return toast("Put in a price."); await setField(e, "rate", v); e.data.rate = v; drafts.delete(key); cap.value = String(guess()); say(); }) });
+      const who = h("input", { value: e.data.clips || "Muse Video 2.0 on Higgsfield", maxlength: 80, onchange: guard(() => setField(e, "clips", who.value.trim())) });
+      return h("form", { class: "stack", onsubmit: guard(async (ev) => { ev.preventDefault(); await flush(); await api(`doc/${e.id}/run`, { v: "go", cap: Number(cap.value) }); drafts.delete(key); document.activeElement?.blur(); await sync(true); toast("Approved. Claude can make the clips now."); }) },
+        h("p", {}, r?.stale ? h("strong", {}, "The plan changed after you approved it, so it needs your OK again. ") : r ? h("strong", {}, "You stopped the clips. ") : null, "Watch the wireframe and read the storyboard first. After this, Claude spends your Higgsfield credits without asking for each clip."), sum,
+        h("div", { class: "row" }, h("a", { class: "btn small", href: base + "/wire" }, "Watch the wireframe"), h("a", { class: "btn small", href: base + "/shots" }, "See the storyboard")),
+        h("div", { class: "row okrow" }, field("Most credits it may use", cap), h("button", { class: "btn hot" }, "Approve the plan")),
+        h("details", {}, h("summary", {}, "Which tool makes the clips"), h("div", { class: "row okrow" }, field("Tool", who), field("Credits a second", price))));
+    };
+    const money = () => r && h("div", { class: "stack meter" }, h("div", { class: "row end sm" }, h("span", {}, `${made} of ${l.length} clips made`), h("span", {}, `${used} of ${r.cap} credits used`)), h("div", { class: "bar", role: "img", "aria-label": `${used} of ${r.cap} credits used` }, h("i", { css: { width: Math.min(100, (used / r.cap) * 100) + "%" } })));
+    const bad = t.filter((x) => x.status === "bad").slice(0, 6);
+    const body = at < 3 ? [run(["Let Claude write the script", "Let Claude make the storyboard", "Let Claude make the wireframe"][at])]
+      : at === 3 ? [okForm()]
+      : at === 4 ? [money(), r.by === S.me.email ? run("Let Claude make the clips", ` I approved up to ${r.cap} credits.`) : h("p", {}, `${name(r.by)} approved this one with their own credits.`), h("div", {}, btn("Stop the clips", guard(async () => { await api(`doc/${e.id}/run`, { v: "stop" }); await sync(true); }), "small"))]
+      : at === 5 ? [money(), run("Let Claude put the cut together")]
+      : [money(), h("p", {}, "The cut is in. Watch it, then approve it or say what to change."), h("div", { class: "row" }, h("a", { class: "btn small hot", href: base + "/watch" }, "Watch it"))];
+    return h("section", { class: "engine", "aria-label": "Engine" }, h("div", { class: "row end" }, h("h2", {}, "Engine"), h("span", { class: "sm muted" }, at === 3 ? "Waiting on you" : at === 6 ? "All six steps done" : `Step ${at + 1} of 6`)),
+      h("ol", { class: "six" }, SIX.map((n, i) => h("li", { class: i < at ? "did" : i === at ? "here" : "", "aria-current": i === at ? "step" : null }, h("b", { "aria-hidden": "true" }, i < at ? "✓" : String(i + 1)), n))), body,
+      bad.length ? h("details", {}, h("summary", {}, `Tries that got thrown out (${t.filter((x) => x.status === "bad").length})`), h("ul", { class: "sm" }, bad.map((x) => h("li", {}, `${x.what}: ${x.why}`)))) : null);
+  }
+
   // ---- the simple view --------------------------------------------------------
   // One episode at a time in three steps, plus one page for what everyone is on. The full view is the rest of this file.
   const simple = () => (S.me.view || (S.me.admin ? "full" : "simple")) === "simple";
@@ -846,7 +886,7 @@
     }[tab]();
     return [h("div", { class: "top" }, h("div", { class: "row end" }, h("span", { class: "muted" }, mine ? "You're working on" : on.length ? `${on.map((m) => m.name).join(" and ")} is working on` : "Episode"), h("div", { class: "row" }, !mine && btn("Work on this", () => setFocus(e.id), "small hot"), btn(mine ? "Switch" : "Back to mine", mine ? pickFocus : () => go("home"), "small"))), h("div", { class: "row nowrap" }, h("div", { class: "grow" }, quiet(e, "title", note, { class: "quiet h1", "aria-label": "Episode title" })), note),
       h("nav", { class: "steps3", "aria-label": "Steps" }, STEPS3.map(([k, t], i) => h("a", { href: `#${base}/${k}`, "aria-current": k === tab ? "page" : null, class: did[k] ? "did" : "" }, h("b", { "aria-hidden": "true" }, did[k] ? "✓" : String(i + 1)), t, did[k] ? h("span", { class: "vh" }, " (done)") : null)))),
-      h("div", { class: "stack gap" }, body), sect("Talk about it", mates.length ? h("button", { type: "button", class: "link", onclick: () => tell(doc(e.id) || e) }, mates.length > 1 ? "Send it to someone" : `Send it to ${mates[0].name}`) : null, talk(e.id))];
+      engineCard(e), h("div", { class: "stack gap" }, body), sect("Talk about it", mates.length ? h("button", { type: "button", class: "link", onclick: () => tell(doc(e.id) || e) }, mates.length > 1 ? "Send it to someone" : `Send it to ${mates[0].name}`) : null, talk(e.id))];
   }
   function whoCard(m) {
     const e = focusOf(m.email), l = by("shot").filter((s) => makerOf(s) === m.email), me = m.email === S.me.email;
@@ -1040,7 +1080,7 @@
     }[tab]();
     const at = stageNo(e);
     return [h("div", { class: "top" }, crumb(showHash(e.show_id, "episodes"), doc(e.show_id) ? title(doc(e.show_id)) : "All shows"), h("div", { class: "row nowrap" }, h("div", { class: "grow" }, quiet(e, "title", note, { class: "quiet h1", "aria-label": "Episode title" })), note, ibtn("send", "Send this to someone", () => tell(doc(e.id) || e)), heart(e), ibtn("more", "More", (ev) => menu(ev, [["copy", "Copy it all for Claude", copy(() => brief(doc(e.id) || e))], ["file", "Change the cover", () => chooseFile("Pick a cover", async (id) => { await api("doc/" + e.id, { set: { cover: id } }); await sync(true); }, { ...kit, type: "concept" })], ["clock", e.data.date ? `Out ${dateText(e.data.date)}` : "Set the kind, show or release date", () => detailsBox(e)], ["trash", "Move to trash", trashIt(e, () => go(showHash(e.show_id, "episodes"))), "bad"]]))),
-      h("div", { class: "stages", role: "group", "aria-label": "Stage" }, STAGES.map((st, i) => h("button", { type: "button", class: i < at ? "past" : "", "aria-pressed": String(i === at), title: `Move to ${st}`, onclick: () => setField(e, "stage", st) }, st))), tabs("episode-" + e.id, items, tab)),
+      h("div", { class: "stages", role: "group", "aria-label": "Stage" }, STAGES.map((st, i) => h("button", { type: "button", class: i < at ? "past" : "", "aria-pressed": String(i === at), title: `Move to ${st}`, onclick: () => setField(e, "stage", st) }, st))), engineCard(e), tabs("episode-" + e.id, items, tab)),
       tab === "shots" ? boardDrag(h("div", { class: isWide() ? "withside" : "" }, h("div", { class: "stack gap" }, body), isWide() && h("aside", { class: "rail", "data-ykeep": "rail" }, tab === "shots" ? rail() : side())), e) : h("div", { class: isWide() ? "withside" : "" }, h("div", { class: "stack gap" }, body), isWide() && h("aside", { class: "rail", "data-ykeep": "rail" }, tab === "shots" ? rail() : side()))];
   }
   /** Approve or ask for changes. One answer per person, on each version. */
