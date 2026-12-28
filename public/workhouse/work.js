@@ -1698,7 +1698,7 @@
     document.title = (notes ? `(${notes}) ` : "") + "The Workhouse";
     document.body.classList.add("one");
     const on = r.key === "home" ? "home" : r.key === "pick" ? "pick" : r.key === "character" || (r.key === "show" && r.tab === "characters") ? "cast" : r.key === "episode" || r.key === "file" || (r.key === "show" && (!r.tab || r.tab === "episodes")) ? "eps" : "more";
-    const faces = () => S.members.filter((m) => m.last_seen).map((m) => { const here = S.now - m.last_seen < 45000, f = face(m.email, here ? "" : "away"); f.title = here ? `${m.name} is here` : `${m.name} was here ${ago(m.last_seen)}`; return f; });
+    const faces = () => S.members.filter((m) => m.last_seen).sort((a, b) => Number(a.email === S.me.email) - Number(b.email === S.me.email)).map((m) => { const here = S.now - m.last_seen < 45000, f = face(m.email, here ? "" : "away"); f.title = here ? `${m.name} is here` : `${m.name} was here ${ago(m.last_seen)}`; return f; });
     const k = JSON.stringify([on, base, s && title(s), fresh, notes, toPick().length, by("show").map((x) => [x.id, title(x)]), S.members.map((m) => [m.email, m.name, S.now - m.last_seen < 45000])]);
     if (head.k === k) return; head.k = k;
     const item = (key, hash, ic, t, n) => h("a", { href: "#" + hash, "aria-current": on === key ? "page" : null }, icon(ic), h("span", {}, t), n ? h("b", {}, String(n)) : null);
