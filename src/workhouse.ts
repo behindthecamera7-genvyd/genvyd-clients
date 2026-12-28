@@ -53,6 +53,8 @@ const KIT_SKILLS = ["workhouse-videos.zip", "video-prompting.zip", "reference-sh
 /** Cloudflare refuses request bodies over 100 MB, so the page sends bigger files in pieces. */
 const PART = 80 * 1024 * 1024;
 const MAX_PARTS = 40;
+/** Bringing a file in from a link takes two requests a piece, and one visit may only make 50. */
+const MAX_IMPORT_PARTS = 13;
 export const KINDS = ["show", "episode", "line", "shot", "idea", "character", "prompt", "file", "task", "guide"];
 export const LABEL: Record<string, string> = { show: "show", episode: "episode", line: "script line", shot: "shot", idea: "idea", character: "character", prompt: "prompt", file: "file", task: "to-do", guide: "page" };
 /** Fields whose old wording is kept, so nobody's writing is ever lost. */
@@ -268,7 +270,7 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
     const data: Data = { ...cleanData(b.data ?? {}), name: str(b.title, 150) || name, path: rel, size, mime: TYPES[extOf(name)] || "" };
     if (size > PART) {
       await mkdirs(env, `${rel}.parts`);
-      data.parts = Array.from({ length: Math.ceil(size / PART) }, (_, i) => ({ p: `${rel}.parts/part-${String(i + 1).padStart(2, "0")}`, s: Math.min(PART, size - i * PART) }));
+      data.parts = cut(rel, size);
     }
     const id = newId();
     await insert(env, email, { id, kind: "file", show_id: showId, episode_id: await link(env, b.episode_id, "episode"), data, deleted: 2 }).run();
@@ -635,6 +637,23 @@ async function folderFor(env: WorkEnv, showId: string | null): Promise<string> {
   return safeName(titleOf(JSON.parse(d.data)), "Shared").replace(/[.\s]+$/, "") || "Shared";
 }
 
+/** The pieces of a big file, next to where the whole one would be. */
+const cut = (rel: string, size: number): Part[] => Array.from({ length: Math.ceil(size / PART) }, (_, i) => ({ p: `${rel}.parts/part-${String(i + 1).padStart(2, "0")}`, s: Math.min(PART, size - i * PART) }));
+
+/** Copies a big file from its link to the Synology a piece at a time, two at once, because Cloudflare refuses anything over 100 MB in one go. */
+async function bringPieces(env: WorkEnv, src: URL, parts: Part[], size: number) {
+  let next = 0;
+  const run = async () => {
+    while (next < parts.length) {
+      const i = next++, from = i * PART, to = from + parts[i].s - 1;
+      const r = await fetch(src.toString(), { redirect: "manual", cache: "no-store", headers: { range: `bytes=${from}-${to}` } });
+      if (r.status !== 206 || !r.body || r.headers.get("content-range") !== `bytes ${from}-${to}/${size}`) throw new Fail(502, `Higgsfield answered ${r.status} partway through that file. Try again.`);
+      await put(env, parts[i].p, r.body, "application/octet-stream");
+    }
+  };
+  await Promise.all([run(), run()]);
+}
+
 export async function importFile(env: WorkEnv, email: string, b: Data): Promise<Response> {
   const id = str(b.id, 48) || newId();
   if (!ID.test(id)) throw new Fail(400, "Bad id.");
@@ -652,12 +671,19 @@ export async function importFile(env: WorkEnv, email: string, b: Data): Promise<
   if (extOf(name) !== ext) name += "." + ext;
   const dl = await fetch(src.toString(), { redirect: "manual" });
   if (!dl.ok || !dl.body) throw new Fail(502, `Higgsfield answered ${dl.status} for that link. It may have expired.`);
+  const size = Number(dl.headers.get("content-length") || 0), big = size > PART;
+  if (big) await dl.body.cancel();
+  if (size > PART * MAX_IMPORT_PARTS) throw new Fail(413, `Links can bring in files up to 1 GB. Download this one and upload it on the Workhouse page, which takes up to 3 GB.`);
   const showId = await link(env, b.show_id, "show");
   const dir = await folderFor(env, showId);
   await mkdirs(env, dir);
   const rel = await freePath(env, dir, name);
-  await put(env, rel, dl.body, TYPES[ext]);
-  const data: Data = { ...cleanData(b.data ?? {}), name: name.replace(/\.[^.]+$/, ""), path: rel, size: Number(dl.headers.get("content-length") || 0), mime: TYPES[ext] };
+  const data: Data = { ...cleanData(b.data ?? {}), name: name.replace(/\.[^.]+$/, ""), path: rel, size, mime: TYPES[ext] };
+  if (big) {
+    await mkdirs(env, `${rel}.parts`);
+    data.parts = cut(rel, size);
+    await bringPieces(env, src, data.parts as Part[], size);
+  } else await put(env, rel, dl.body, TYPES[ext]);
   await insert(env, email, { id, kind: "file", show_id: showId, episode_id: await link(env, b.episode_id, "episode"), data, deleted: 0 }).run();
   await env.DB.batch([...(b.quiet ? [] : [log(env, email, id, `added ${titleOf(data)}`)]), bump(env)]);
   return json({ ok: true, id });

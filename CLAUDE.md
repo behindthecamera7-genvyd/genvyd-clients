@@ -439,7 +439,8 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   set by the server only (`LOCKED`). Saves are per field with the old value sent along (`base`); a clash on
   the same field is a 409 and the page asks which to keep. Old wording of `KEEP` fields goes to `work_versions`.
 - Files up to 3 GB: `upload/start`, `part/:id?n=` (80 MB pieces, since Cloudflare refuses bodies over 100 MB),
-  `upload/finish`. A file in pieces is stored as `<name>.parts/part-NN` and `media()` joins them, with Range.
+  `upload/finish`. Links from Higgsfield (`importFile()`: `save_cut`, `save_from_higgsfield`, `finish_take`) over 80 MB come in the same pieces with Range
+  requests (`bringPieces()`, up to 1 GB because of the 50 requests a visit limit). A file in pieces is stored as `<name>.parts/part-NN` and `media()` joins them, with Range.
   Bigger files: copy into `_Workhouse/Drop big files here` in Finder. Only types in `TYPES` open in the browser.
 - `put()` and `mkdirs()` are its only writes to the Synology, always under `_Workhouse/`, never overwriting (except the two feedback files).
   Trash only hides; nothing is erased.
