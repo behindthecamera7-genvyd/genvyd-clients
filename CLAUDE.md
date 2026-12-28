@@ -444,13 +444,23 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   Bigger files: copy into `_Workhouse/Drop big files here` in Finder. Only types in `TYPES` open in the browser.
 - `put()` and `mkdirs()` are its only writes to the Synology, always under `_Workhouse/`, never overwriting (except the two feedback files).
   Trash only hides; nothing is erased.
-- The page (`public/workhouse/work.js`) is built around shows. Side menu on a computer (Home, Chat, To-dos, each
-  show), bottom bar on a phone. Routes: `#show-<id>/<episodes|characters|files|ideas|prompts|about>` (`show-all` = every
-  show), `#episode-<id>/<watch|script|shots|files|talk>`, `#character-<id>`. Old links (`#ideas`, `#files`...) go to
-  `show-all`. New things take their show and episode from the page you are on (`ctx()`). Shots and files open in a window
+- The page (`public/workhouse/work.js`) has one layout for everyone (`body.one`): a bar at the top with Home, Ideas, Episodes, Cast and More,
+  and the same five along the bottom of a phone (`head()`). The show pill in the bar picks the show the menu points at (`myShow()`, kept per
+  browser in `wh-show`; "all" = every show) and visiting a show or episode switches it. Routes: `#home`, `#pick` (Ideas), `#more`,
+  `#show-<id>/<episodes|characters|files|ideas|prompts|about>` (`show-all` = every show; no second row of tabs any more, Files, Prompts and
+  About are reached from More), `#episode-<id>` (the episode) and `#episode-<id>/<script|shots|wire|files>` (the tools for changing things by
+  hand, each a page of its own), `#character-<id>`, plus `#chat`, `#todo`, `#know`, `#people`. Old links (`#ideas`, `#files`, `#together`,
+  `/talk`, `/watch`) still open. New things take their show and episode from the page you are on (`ctx()`). Shots and files open in a window
   you can page through (`pager()`); the browser Back button closes windows (`history.state.dlg`; navigate with `go()`,
   never by setting `location.hash` from inside a window). Uploads run in the corner (`#tray`) while you keep working.
   `draw()` rebuilds the page and reuses pictures already on screen. Search everything: `/` or Cmd+K (`finder()`).
+- Home (`pages.home`) is built around what needs this person: `need` is a ranked list (a plan waiting for their OK, test clips to watch, a
+  stuck shot, a cut they have not answered, ideas to pick, to-dos). The first is the one big card with one button, the rest are rows under
+  "When you have a minute", then "In the works" (`sixBar()`, `whereLine()`). Chat, to-dos, Good to know, files, other shows, notes to each
+  other and What's new are on More (`pages.more`). Lists fold their filters and sorting into "Filter and sort" (`listTools()`).
+- The episode page (`episodePage()`): the six steps as pills (`sixPills()`, `SIXP`; `data.stage` is only used for Done now), what to watch
+  (the finished video, else the wireframe, else the pitch), `panel()` with the one button that moves it on, rows into the tools, and Notes
+  (the episode's comments and to-dos together). `okSheet()` is the only place credits get approved.
 - Storyboard (`storyboard()`, route tab still `shots`): `boardDrag()` is pointer based so it works with a finger (hold,
   then move). Drag shots to reorder, pictures from the tray onto a frame (sets `file`) or between frames (new shot), shots
   into Set aside (`data.aside`, left out of `shots()`). `change()` keeps an Undo stack for the open episode. Order is
@@ -496,11 +506,10 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   notes between two people, and add work in the person's name ("with Claude" in the log); there is no delete tool, and replacing a script
   moves old lines to the trash. Turn it all off by emptying `CONNECT_HOST`. Tests on this computer need a config without `routes`, or
   wrangler reports every request as clients.genvyd.com.
-- Simple view (`simple()`, `simplePage()`, `simpleEpisode()`; migration 0022 `work_members.view` and `focus`): one episode in three steps
-  (Write it, See it, Make it) plus Together (who is on what, ideas, chat). New people start simple, admin starts full; `setView()` switches, and
-  every old link still opens. `focusOf(email)` is what someone picked (`POST me/focus`) or their unfinished episode that changed last. The full
-  Home shows the same "Who's on what" cards. `askClaude()` opens claude.ai with the request typed in; the answer comes back through the connector.
-  (Signing in with a Claude plan inside this site is not allowed by Anthropic, so there is no built-in Claude chat.)
+- `askClaude()` opens claude.ai with a request typed in and `startBtn()` is the same as one button; the answer comes back through the
+  connector. (Signing in with a Claude plan inside this site is not allowed by Anthropic, so there is no built-in Claude chat.)
+  `work_members.view` and `focus` (migration 0022) are left from the old simple view: the page no longer reads them, the connector's
+  overview still shows `focus`.
 - No doubles: `POST doc/:id/claim` {on} marks a shot "I'm making this" (`data.maker`, `makerAt`, server only) in one conditional UPDATE, 409 if
   someone else has it, and runs out after two days (`CLAIM_FOR`). The connector has `claim_shot`, `save_from_higgsfield` (copies a result link
   with its prompt onto the shot) and refuses a second episode with the same name unless `anyway`. `look_guide` reads `_Workhouse/Kit/look.md`, the
@@ -514,16 +523,22 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   answers Keep, Tweak (needs words, saved as a comment) or Toss through `POST doc/:id/pick` {v, why}; answers sit in `data.keep/tweak/toss` (server only) and
   `v: "again"` clears them for a new vote. Concepts stay out of the Ideas tab. The feed file and the connector's `get_ideas` show the picks and reasons, and
   `save_concept` adds one or, with `idea_id`, reworks one. The concepts themselves are data: never commit them.
-- Engine (`src/engine.ts`, `engineCard()`, migration 0023 `work_takes`): takes an episode from script to finished cut in six steps. The person's own Claude
+- Engine (`src/engine.ts`, `panel()` and `okSheet()` on the page, migration 0023 `work_takes`): takes an episode from script to finished cut in six steps. The person's own Claude
   does the work through the connector: `next_step` names the one next job (or who it waits for), `start_episode` turns a concept into an episode, `start_take` /
-  `finish_take` wrap every paid clip, `save_cut` saves the result. Money rules: only the page can approve (`POST doc/:id/run` {v: go / stop, cap}, `data.run`, server
+  `finish_take` wrap every paid clip, `save_cut` saves the result. Money rules: only the page can approve (`POST doc/:id/run` {v: go / stop, cap, only?}, `data.run`, server
   only), it covers that person's own credits, the cap is checked inside the INSERT, and `planSig()` (wireframe plus shots, not prompts) makes an approval lapse when
   the plan changes. Three bad tries at a shot and it asks a person; a new OK gives fresh tries. The clip tool is just words and a price (`data.clips`, `data.rate`).
   `data.element` on a character is its Higgsfield element id, good only in the account that made it.
+  Test first: `only` (1 to 6 shot ids, `run.only`) approves just those shots and the pictures of their places (`covered()`); `start_take` refuses anything else,
+  and when they have their clips `next_step` waits for a person, who watches them and approves the rest with a new limit (the cap is for the whole episode, so
+  what the test used counts). The page picks three shots (`testPicks()`: the one who talks most up close, two together, one more face) and the person can change them.
+  One agent per job: every `next_step` job starts with "AGENT FOR THIS JOB" and a short brief (`ROLES`: script writer, storyboard artist, wireframe maker, set painter,
+  clip maker, editor) to hand to a fresh agent, and the script, the place picture and every clip go to a separate checker (`CHECKER`) that did not make them.
+  `nextStep()` also notes which agent has it on the person's open job (`touch()`), so the page can say "The script writer is on it".
 - Start here (`src/start.ts`, migration 0024): a button runs the person's own Claude in the background. Each person saves one task in their Claude account
   with an API trigger and puts its Fire URL and token in People and settings (`startBox()`). `POST start/go` writes the request to `work_jobs`, then calls that URL;
   the task reads it back with the connector's `next_request` and says how it goes with `report` (`jobBar()` shows it). The token is AES-GCM encrypted with a key made
-  from `MEDIA_CLIENT_SECRET`, never sent to the page, never in backups, and can only start that one task. One job per person at a time; no word for 30 minutes means it
+  from `MEDIA_CLIENT_SECRET`, never sent to the page, never in backups, and can only start that one task. Once it is on, "Test it, no credits" runs a job that only reports back. One job per person at a time; no word for 30 minutes means it
   went quiet. Stop also stops the spending on that episode. This is the only allowed way to use a Claude plan from here: never ask for a Claude login or key.
 - Places: each `data.place` in the shots (none = "the main place") gets one picture first, inside the same spending limit (a take with `place`).
 - `work_rev` goes up on every change; open pages poll `state?rev=` every 12 seconds.

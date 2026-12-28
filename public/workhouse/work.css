@@ -328,3 +328,43 @@ body.simple{--sidew:0px}body.simple #side,body.simple #tabs{display:none}body.si
 .job .grow{flex:1 1 220px;min-width:0}.job p{margin:3px 0 0;overflow-wrap:anywhere}
 .job.on strong::before{content:"";display:inline-block;width:11px;height:11px;border-radius:50%;background:var(--sun);margin-right:9px;animation:jobon 1.6s ease-in-out infinite}
 @keyframes jobon{50%{opacity:.25}}@media(prefers-reduced-motion:reduce){.job.on strong::before{animation:none}}
+
+/* One layout for everyone: a bar at the top with five places to go, the same five along the bottom of a phone */
+body.one{--sidew:0px}body.one #side{display:none}
+body.one #bar{gap:8px}#bar .logo span{white-space:nowrap}
+.showbtn{display:flex;align-items:center;gap:4px;min-height:40px;max-width:44vw;padding:4px 8px 4px 14px;border:0;border-radius:99px;background:#ffffff1c;color:#fff;font-weight:600;font-size:15px}.showbtn span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.showbtn .ic svg{width:18px;height:18px}.showbtn:hover{background:#ffffff2e}
+#bar .ibtn{color:#fff}
+@media(min-width:900px){body.one #bar{display:flex;padding:10px 26px}body.one #bar .logo{flex:none;margin-right:14px}body.one #bar nav{flex:1}body.one #tabs{display:none}body.one main{margin:0 auto;max-width:1240px;padding:32px 26px 80px;gap:30px}}
+@media(max-width:899px){body.one #bar nav{display:none}body.one #bar .logo{flex:1}body.one .here .face:not(:last-child){display:none}}
+@media(max-width:420px){body.one #bar .logo span{display:none}}
+
+/* Home: the one thing that needs you, then the rest as plain rows */
+.eyebrow{font-size:14px;font-weight:700;letter-spacing:.04em;color:light-dark(#a35400,#ffb35c)}.eyebrow.ok{color:var(--ok)}
+.lead{font-size:18px;line-height:1.45}
+.btn.big{min-height:54px;padding:10px 26px;border-radius:15px;font-size:18px}.btn.wide{width:100%}.btn.sq{width:48px;min-width:48px;padding:0;font-size:24px;line-height:1}
+.hero.nopic{grid-template-columns:1fr;padding:22px 20px}.hero .pic{display:block;overflow:hidden}.hero .pic img{width:100%;height:100%;object-fit:cover;display:block}.hero .stack{gap:12px}
+.rows{display:grid;gap:10px}
+.rowlink{display:flex;align-items:center;gap:12px;min-height:56px;padding:10px 16px;border-radius:16px;background:var(--field);border:1.5px solid var(--line);color:var(--ink);text-decoration:none;text-align:left;width:100%;line-height:1.35}.rowlink:hover{background:var(--fill)}.rowlink>.ic:last-child{color:var(--soft)}.rowlink .ic svg{width:20px;height:20px}
+.works{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
+.work{display:grid;gap:9px;align-content:start;padding:16px 18px;border-radius:18px;background:var(--fill);color:var(--ink);text-decoration:none}.work:hover{background:var(--fill2)}.work strong{font-size:17px;line-height:1.3}
+.sixbar{display:flex;gap:5px}.sixbar i{flex:1;height:6px;border-radius:3px;background:var(--line)}.sixbar .did{background:var(--ok)}.sixbar .here{background:var(--sun)}
+.ep .sixbar{width:78px;flex:none}
+.morenote{border-top:1.5px solid var(--line);padding-top:18px}
+
+/* One episode: six steps, what to watch, and the one button that moves it on */
+.pills{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px}.pills li{padding:6px 14px;border-radius:99px;font-size:15px;font-weight:700;background:var(--fill);color:var(--soft)}.pills .did{background:light-dark(#dff5ea,#1d3b33);color:light-dark(#0b6a41,#8ff0c0)}.pills .here{background:var(--sun);color:var(--purple)}
+.epmain{display:grid;gap:24px;align-items:start}
+@media(min-width:980px){.epmain{grid-template-columns:minmax(0,3fr) minmax(300px,2fr)}}
+.stagebox .wire{max-width:none;height:calc(100cqw*.5625 + 100px)}.stagebox .player video{width:100%}
+.panel{display:grid;gap:14px;align-content:start;background:var(--fill);border-radius:22px;padding:22px}.panel .btn:not(.hot){background:var(--bg)}.panel details summary{cursor:pointer}.panel .grid{grid-template-columns:repeat(auto-fill,minmax(110px,1fr))}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(86px,1fr));gap:10px}.stats div{background:var(--bg);border-radius:14px;padding:12px;display:grid;gap:2px}.stats b{font:800 24px/1.1 var(--head)}.stats span{font-size:14px;color:var(--soft);line-height:1.3}
+.epnotes{max-width:780px}.todos{display:grid;gap:4px}
+@media(max-width:899px){.panel{padding:18px 16px}}
+
+/* The OK: test a few shots or make it all, always with a limit */
+.oksheet{gap:16px}
+.choice{display:grid;gap:4px;text-align:left;padding:14px 16px;border-radius:16px;background:var(--fill);color:var(--ink);border:2.5px solid var(--line);min-height:72px}.choice strong{font-size:18px}.choice[aria-pressed=true]{border-color:var(--sun)}
+.limit{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}.limit input{width:104px;text-align:center;font:800 28px/1 var(--head);min-height:48px;padding:4px 6px}.limit .btn.sq{background:var(--fill2)}
+.picklist{display:grid;gap:2px;max-height:38vh;overflow:auto;border:1.5px solid var(--line);border-radius:14px;padding:6px 10px}.picklist label{gap:12px;align-items:flex-start;padding:8px 2px;min-height:44px;line-height:1.35}.picklist input{width:22px;height:22px;flex:none;margin-top:1px}
+.fold>summary{cursor:pointer;color:var(--soft);font-weight:600;font-size:15px;min-height:36px;display:inline-flex;align-items:center;gap:6px}.fold[open]>summary{margin-bottom:10px;color:var(--ink)}
+.ep .blank{background:var(--fill2);color:var(--soft)}

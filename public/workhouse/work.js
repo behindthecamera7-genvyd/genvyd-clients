@@ -5,7 +5,6 @@
   const app = $("#app");
   let S = { rev: 0, docs: [], comments: [], votes: [], log: [], members: [], me: null };
   const drafts = new Map(); // unsent comments survive a refresh of the page contents
-  const STAGES = ["Idea", "Script", "Art", "Clips", "Edit", "Done"];
   const TYPES = { concept: "Concept art", character: "Character", set: "Place or set", shot: "Shot still", clip: "Clip", episode: "Finished episode", intro: "Intro or theme song", audio: "Sound or music", other: "Other" };
   const COLORS = [["#ff8a00", "#1f1235"], ["#2447e0", "#ffffff"], ["#ff3d8b", "#1f1235"], ["#7c3aed", "#ffffff"], ["#00b8a9", "#1f1235"], ["#ffd21f", "#1f1235"]];
   const ls = { get: (k) => { try { return localStorage.getItem("wh-" + k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem("wh-" + k, v); } catch { /* private mode */ } } };
@@ -201,7 +200,7 @@
     play: '<path d="M7 4.500v15l12-7.500z" fill="currentColor"/>', pause: '<path d="M8 5v14M16 5v14" stroke-width="4"/>', undo: '<path d="M8 5L4 9l4 4"/><path d="M4 9h10a5.500 5.500 0 0 1 0 11h-3"/>', voice: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.500 9a4 4 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11"/>',
     grip: '<path d="M9 6v.1M15 6v.1M9 12v.1M15 12v.1M9 18v.1M15 18v.1" stroke-width="3"/>', action: '<rect x="3" y="9" width="18" height="11" rx="2"/><path d="M3 9l2-5 16 3-.5 2M9 5l1.500 4M15 6l1 3"/>', text: '<path d="M5 6h14M5 11h14M5 16h9"/>',
     book: '<path d="M12 6.500C10 5 7 4.500 3 4.500v13.500c4 0 7 .5 9 2 2-1.500 5-2 9-2V4.500c-4 0-7 .5-9 2zM12 6.500V20"/>',
-    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', star: '<path d="M12 3l2.700 5.700 6.300.8-4.600 4.300 1.200 6.200L12 17l-5.600 3 1.200-6.200L3 9.500l6.300-.8z"/>', people: '<circle cx="9" cy="8" r="4"/><path d="M2 20a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8M18 14a7 7 0 0 1 4 6"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', caret: '<path d="M6 9l6 6 6-6"/>', star: '<path d="M12 3l2.700 5.700 6.300.8-4.600 4.300 1.200 6.200L12 17l-5.600 3 1.200-6.200L3 9.500l6.300-.8z"/>', people: '<circle cx="9" cy="8" r="4"/><path d="M2 20a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8M18 14a7 7 0 0 1 4 6"/>',
   };
   const icon = (n) => { const s = h("span", { class: "ic", "aria-hidden": "true" }); s.innerHTML = `<svg viewBox="0 0 24 24">${ICONS[n]}</svg>`; return s; };
   const ibtn = (n, label, fn, cls = "", props = {}) => h("button", { type: "button", class: "ibtn " + cls, "aria-label": label, title: label, onclick: fn, ...props }, icon(n));
@@ -222,7 +221,7 @@
   }
   /** What a new thing should belong to, judging by the page you are on. */
   function ctx() {
-    const r = route(), d = doc(r.id) || (S.me && simple() && (r.key === "home" || r.key === "people") ? focusOf(S.me.email) : null);
+    const r = route(), d = doc(r.id) || (S.me && ["home", "pick", "more"].includes(r.key) ? doc(myShow()) : null);
     if (!d) return {};
     if (d.kind === "show") return { show_id: d.id };
     if (d.kind === "episode") return { show_id: d.show_id || "", episode_id: d.id };
@@ -370,7 +369,7 @@
   /** Older notes both ways, with whether they were seen. */
   function noteLog() {
     const list = by("note").filter((n) => n.created_by === S.me.email || n.data.seen).sort((a, b) => b.created_at - a.created_at).slice(0, 12);
-    return sect("Notes", others().length ? h("button", { type: "button", class: "link", onclick: () => tell(null) }, "Write one") : null, h("div", { class: "news" }, list.map((n) => { const mine = n.created_by === S.me.email, d = doc(n.data.about); return h(d ? "button" : "div", d ? { type: "button", onclick: () => openAny(d) } : {}, face(n.created_by), h("span", {}, h("strong", {}, mine ? `You to ${name(n.data.to)}` : name(n.created_by)), " " + n.data.text, d ? h("span", { class: "sm muted" }, ` (${title(d)})`) : null, h("span", { class: "sm " + (mine && n.data.seen ? "seen" : "muted") }, mine ? (n.data.seen ? ` Seen ${ago(n.data.seen)}` : " Not seen yet") : " " + ago(n.created_at)))); }), !list.length && h("p", { class: "muted sm" }, "Press the paper plane on any episode, picture or video to send it to someone.")));
+    return sect("Notes to each other", others().length ? h("button", { type: "button", class: "link", onclick: () => tell(null) }, "Write one") : null, h("div", { class: "news" }, list.map((n) => { const mine = n.created_by === S.me.email, d = doc(n.data.about); return h(d ? "button" : "div", d ? { type: "button", onclick: () => openAny(d) } : {}, face(n.created_by), h("span", {}, h("strong", {}, mine ? `You to ${name(n.data.to)}` : name(n.created_by)), " " + n.data.text, d ? h("span", { class: "sm muted" }, ` (${title(d)})`) : null, h("span", { class: "sm " + (mine && n.data.seen ? "seen" : "muted") }, mine ? (n.data.seen ? ` Seen ${ago(n.data.seen)}` : " Not seen yet") : " " + ago(n.created_at)))); }), !list.length && h("p", { class: "muted sm" }, "Notes you send someone show up here. Open the three dots on an episode and choose Send this to someone.")));
   }
 
   // ---- search everything ----------------------------------------------------
@@ -681,20 +680,18 @@
 
   // ---- lists ----------------------------------------------------------------
   const none = (ic, t, label, fn) => h("div", { class: "empty" }, h("img", { src: "/workhouse/icon.svg", alt: "", width: 72, height: 72 }), h("p", {}, t), label && btn([icon("plus"), label], fn, "hot"));
-  const stageNo = (e) => Math.max(0, STAGES.indexOf(e.data.stage || "Idea"));
-  const steps = (e) => h("span", { class: "steps", role: "img", "aria-label": `Stage: ${STAGES[stageNo(e)]}` }, STAGES.map((_, i) => h("i", { class: i <= stageNo(e) ? "on" : "" })));
   const epCover = (e) => pic(doc(e.data.cover) || files((f) => f.episode_id === e.id && f.data.thumb)[0]) || blank(e.show_id);
   /** A card with a heart on its picture. The heart sits beside the link, not inside it. */
   const card = (d, href, picture, props = {}, ...kids) => h("div", { class: "ep", ...props }, h("a", { href, draggable: props.draggable ? "false" : null }, picture, h("strong", {}, title(d))), heart(d, "onpic"), kids);
   function epCard(e, all, drag) {
     const v = videos(e), st = v.length === 1 && stackOf(v[0]), k = ekind(e);
-    return card(e, "#episode-" + e.id, h("span", { class: "pic" }, epCover(e), st && st.list.length > 1 ? verTag(st) : v.length > 1 ? h("span", { class: "ver" }, `${v.length} videos`) : null), drag ? { draggable: "true", ondragstart: (ev) => ev.dataTransfer.setData("text/plain", e.id) } : {}, h("span", { class: "row end nowrap" }, h("span", { class: "sm muted" }, (k === "episode" ? "" : EKIND[k] + ", ") + (e.data.date && e.data.stage !== "Done" ? `${STAGES[stageNo(e)]}, out ${dateText(e.data.date)}` : STAGES[stageNo(e)])), steps(e)), all && showTag(e.show_id));
+    return card(e, "#episode-" + e.id, h("span", { class: "pic" }, epCover(e), st && st.list.length > 1 ? verTag(st) : v.length > 1 ? h("span", { class: "ver" }, `${v.length} videos`) : null), drag ? { draggable: "true", ondragstart: (ev) => ev.dataTransfer.setData("text/plain", e.id) } : {}, h("span", { class: "row end nowrap" }, h("span", { class: "sm muted" }, (k === "episode" ? "" : EKIND[k] + ", ") + whereLine(e) + (e.data.date && e.data.stage !== "Done" ? `, out ${dateText(e.data.date)}` : "")), sixBar(e)), all && showTag(e.show_id));
   }
   // ---- search, filter and sort, the same on every list ----------------------
   const picks = new Map(); // what is picked on each list, until the page is reloaded
   const SORTS = {
     changed: ["Recently changed", (a, b) => Math.floor(b.updated_at / 6e5) - Math.floor(a.updated_at / 6e5) || nat(title(a), title(b))], newest: ["Newest first", (a, b) => Math.floor(b.created_at / 6e4) - Math.floor(a.created_at / 6e4) || nat(title(a), title(b))], oldest: ["Oldest first", (a, b) => a.created_at - b.created_at], name: ["Name, A to Z", (a, b) => nat(title(a), title(b))],
-    liked: ["Most liked", (a, b) => fans(b).size - fans(a).size || b.created_at - a.created_at], talk: ["Most talked about", (a, b) => comments(b.id).length - comments(a.id).length || b.updated_at - a.updated_at], stage: ["Furthest along", (a, b) => stageNo(b) - stageNo(a) || b.updated_at - a.updated_at], date: ["Release date", (a, b) => (a.data.date || "9").localeCompare(b.data.date || "9") || nat(title(a), title(b))],
+    liked: ["Most liked", (a, b) => fans(b).size - fans(a).size || b.created_at - a.created_at], talk: ["Most talked about", (a, b) => comments(b.id).length - comments(a.id).length || b.updated_at - a.updated_at], date: ["Release date", (a, b) => (a.data.date || "9").localeCompare(b.data.date || "9") || nat(title(a), title(b))],
   };
   /** list: everything on this page. o.kinds: [value, label] buttons, o.kind(d). o.more: [key, label, choices, test]. o.sorts: names from SORTS, first is the usual one. */
   function listTools(key, list, o) {
@@ -709,7 +706,7 @@
     const fits = (d, skip) => { const q = (drafts.get(key) || "").toLowerCase().split(/\s+/).filter(Boolean), t = q.length ? words(d).toLowerCase() : ""; return q.every((w) => t.includes(w)) && (skip || !st.kind || o.kind(d) === st.kind) && more.every(([k, , , test]) => !st[k] || test(d, st[k])); };
     const box = h("div", { class: "stack gap" }), told = h("div", { class: "row told", role: "status" }), kindBox = h("div");
     const set = (k, v) => { st[k] = v; if (k === "sort") ls.set("sort-" + o.tab, v); paint(); };
-    const clear = () => { for (const k in st) if (k !== "sort") delete st[k]; drafts.delete(key); q.value = ""; for (const [k, el] of Object.entries(sel)) if (k !== "sort") el.value = ""; paint(); };
+    const clear = () => { for (const k in st) if (k !== "sort" && k !== "open") delete st[k]; drafts.delete(key); q.value = ""; for (const [k, el] of Object.entries(sel)) if (k !== "sort") el.value = ""; paint(); };
     const q = h("input", { type: "search", placeholder: o.find, "aria-label": o.find, value: drafts.get(key) || "", oninput: () => { drafts.set(key, q.value); paint(); } });
     const sel = Object.fromEntries(more.map(([k, label, c]) => { const s = pick(label, c, st[k], label); s.onchange = () => set(k, s.value); return [k, s]; }));
     sel.sort = pick("Sort", o.sorts.map((k) => [k, "Sort: " + SORTS[k][0]]), sort()); sel.sort.onchange = () => set("sort", sel.sort.value);
@@ -722,15 +719,9 @@
       box.replaceChildren(...[out].flat().filter(Boolean)); if (!hits.length && !box.children.length) box.append(h("p", { class: "muted pad8" }, "Nothing matches. Try clearing a filter."));
     };
     paint();
-    return [h("div", { class: "tools" }, h("div", { class: "row end" }, h("div", { class: "grow find" }, q), o.buttons && h("div", { class: "row" }, o.buttons)), h("div", { class: "row filters" }, kinds.length > 1 && kindBox, h("div", { class: "pills" }, Object.values(sel))), told), box];
-  }
-  function nextStep(e) {
-    const l = shots(e.id), bare = l.filter((s) => !doc(s.data.file)).length;
-    if (!scriptOf(e)) return ["Next: write the script", "script", "Open the script"];
-    if (!l.length) return ["Next: break the script into shots", "shots", "Open the storyboard"];
-    if (e.data.wire && !videos(e).length && (!e.data.run?.on || e.data.run.stale)) return ["The plan is ready for your OK", "wire", "Watch the wireframe"];
-    if (bare) return [`${bare} of ${l.length} shots still need a picture or clip`, "shots", "Open the storyboard"];
-    return ["Every shot has a picture or clip. Next: edit it together", "files", "Open the files"];
+    const fold = h("details", { class: "fold", open: !!st.open }, h("summary", {}, "Filter and sort"), h("div", { class: "row filters" }, kinds.length > 1 && kindBox, h("div", { class: "pills" }, Object.values(sel))));
+    fold.ontoggle = () => { st.open = fold.open; };
+    return [h("div", { class: "tools" }, h("div", { class: "row end" }, h("div", { class: "grow find" }, q), o.buttons && h("div", { class: "row" }, o.buttons)), fold, told), box];
   }
   const iso = () => { const t = new Date(); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`; };
   function taskRow(t) {
@@ -771,18 +762,18 @@
   const conceptBody = (d) => PARTS.filter(([k]) => d.data[k]).map(([k, t]) => h("div", { class: "part " + k }, h("h3", {}, t), h("p", {}, d.data[k])));
   const whoPicked = (d) => h("div", { class: "row" }, Object.entries(PICK).flatMap(([k, [, , t]]) => picked(d, k).map((e) => h("span", { class: "said " + k }, face(e), t))));
   const moreIdeas = () => askClaude("Get 10 more ideas", "Read good_to_know, the characters and get_ideas to see which episode ideas we kept, tweaked and tossed, and why. Rework the ones marked tweak, then add 10 new ones with save_concept that are more like the ones we kept. Do not repeat an episode or idea we already have.", "Anything special this time? (optional)");
+  /** Ideas that are still one line, not a whole episode yet. */
+  const looseIdeas = () => { const s = doc(myShow()), l = by("idea").filter((d) => !doc(d.data.used) && !isConcept(d) && (!s || d.show_id === s.id)).sort((a, b) => b.created_at - a.created_at); return sect("One-line ideas", l.length > 5 ? h("a", { href: `#${s ? "show-" + s.id : "show-all"}/ideas` }, `See all ${l.length}`) : null, h("div", {}, quickAdd("Type an idea. Bad ones count.", "idea-loose", (v) => ({ kind: "idea", show_id: s?.id || null, data: { title: v } })), h("div", { class: "news" }, l.slice(0, 5).map((d) => h("button", { type: "button", onclick: () => ideaBox(d) }, face(d.created_by), h("span", {}, title(d))))))); };
   function pickPage() {
     const all = concepts(), wait = toPick().sort((a, b) => later.indexOf(a.id) - later.indexOf(b.id)), d = wait[0], mates = others().map((m) => m.name).join(" and ");
     const row = (x) => h("article", { class: "picked" }, h("button", { type: "button", class: "open", onclick: () => ideaBox(x) }, h("strong", {}, title(x)), h("span", { class: "clamp" }, x.data.lesson || x.data.text || "")), h("div", { class: "row end" }, whoPicked(x), pile(x) === "yes" ? (doc(x.data.used) ? h("a", { class: "btn small", href: "#episode-" + x.data.used }, "Open the episode") : btn("Make it an episode", () => toEpisode(x), "small hot")) : null));
     const group = (k, t, sub) => { const l = all.filter((x) => pile(x) === k && (myPick(x) || k === "yes" || k === "no")); return l.length ? sect(`${t} (${l.length})`, null, sub && h("p", { class: "muted" }, sub), h("div", { class: "pickedlist" }, l.map(row))) : null; };
-    return [h("div", { class: "stack" }, h("h1", {}, "Pick episodes"), h("p", { class: "muted" }, "Keep the good ones, tweak the close ones, toss the rest. Claude reads your picks before it writes more.")),
+    return [h("div", { class: "stack" }, h("h1", {}, "Ideas"), h("p", { class: "muted" }, "Keep the good ones, tweak the close ones, toss the rest. Claude reads your picks before it writes more.")),
       d ? h("section", { class: "concept", "aria-label": title(d) }, h("div", { class: "row end" }, h("span", { class: "muted" }, `${count(wait.length, "idea")} waiting on you`), wait.length > 1 && btn("Skip for now", () => { const i = later.indexOf(d.id); if (i >= 0) later.splice(i, 1); later.push(d.id); draw(); }, "small")), h("h2", {}, title(d)), conceptBody(d), others().some((m) => Object.keys(PICK).some((k) => picked(d, k).includes(m.email))) && whoPicked(d), pickBtns(d))
         : all.length ? h("p", { class: "box" }, "You've picked them all.") : none("idea", "No episode ideas to pick from yet."),
       group("yes", "Everyone kept these", "Ready to become episodes."), group("split", "You don't agree on these", "One keep, one toss. Talk it over inside."), group("tweak", "Needs a tweak"), group("wait", mates ? `Waiting on ${mates}` : "Waiting"),
-      moreIdeas(), all.some((x) => pile(x) === "no") && h("details", {}, h("summary", {}, `Tossed (${all.filter((x) => pile(x) === "no").length})`), h("div", { class: "pickedlist" }, all.filter((x) => pile(x) === "no").map(row)))];
+      moreIdeas(), looseIdeas(), all.some((x) => pile(x) === "no") && h("details", {}, h("summary", {}, `Tossed (${all.filter((x) => pile(x) === "no").length})`), h("div", { class: "pickedlist" }, all.filter((x) => pile(x) === "no").map(row)))];
   }
-  /** One line on Home and Together while something is waiting. */
-  const pickLine = () => { const n = toPick().length; return n ? h("a", { class: "pickline", href: "#pick" }, icon("idea"), h("strong", { class: "grow" }, `${count(n, "episode idea")} to pick from`), icon("next")) : null; };
 
   const pitchOf = (d) => (isConcept(d) ? PARTS.filter(([k]) => d.data[k]).map(([k, t]) => (k === "text" ? d.data[k] : `${t}: ${d.data[k]}`)).join("\n\n") : d.data.text || "");
   const toEpisode = (d) => add("episode", { show_id: d.show_id || "", data: { title: title(d), pitch: pitchOf(d) }, then: (id) => api("doc/" + d.id, { set: { used: id } }) });
@@ -801,11 +792,9 @@
   const showCard = (s) => h("a", { class: "show", href: "#show-" + s.id }, h("span", { class: "pic" }, pic(doc(s.data.cover)) || blank(s.id, "shows")), h("strong", {}, title(s)), h("span", { class: "sm muted" }, `${count(by("episode").filter((e) => e.show_id === s.id).length, "episode")}, ${count(files((f) => f.show_id === s.id).length, "file")}`));
   const newShow = () => h("button", { type: "button", class: "show new", onclick: () => add("show") }, h("span", { class: "pic" }, icon("plus")), h("strong", {}, "New show"));
   const VIEW = { get: (k, d) => ls.get("v-" + k) || d, set: (k, v) => { ls.set("v-" + k, v); draw(); } };
-  let newsFrom = null;
 
   // ---- the engine: one episode from script to finished cut ----------------
   // Claude does the work through the connector (next_step). The only thing decided here is the OK to spend, with a limit.
-  const SIX = ["Script", "Storyboard", "Wireframe", "Your OK", "Clips", "The cut"];
   const takesFor = (id) => (S.takes || []).filter((t) => t.episode_id === id);
   const isClip = (s) => { const f = doc(s.data.file); return !!f && isVid(f); };
   const round = (n) => Math.round(n * 100) / 100;
@@ -815,42 +804,116 @@
   }
   const engineAsk = (e) => `Run the engine on my episode "${title(e)}" (id ${e.id}). Call next_step, do what it says, and keep going until it says it is waiting for a person.`;
   const placesLeft = (e) => [...new Set(shots(e.id).map((s) => s.data.place || "the main place"))].filter((p) => !by("file").some((f) => f.episode_id === e.id && f.data.place === p));
-  function engineCard(e) {
-    if (ekind(e) === "intro" || e.data.stage === "Done") return null;
-    const at = engineAt(e); if (at === 6 && !e.data.run) return null; // made by hand, nothing to run
-    const l = shots(e.id), r = e.data.run, t = takesFor(e.id), used = round(t.reduce((n, x) => n + x.credits, 0)), made = l.filter(isClip).length, T = title(e), base = "#episode-" + e.id;
-    const run = (head, extra = "") => askClaude(head, engineAsk(e) + extra);
-    const okForm = () => {
-      const pics = placesLeft(e).length, secs = l.reduce((n, s) => n + Math.max(4, Number(s.data.secs) || 4), 0), key = "cap" + e.id, rate = () => Number(e.data.rate) > 0 ? Number(e.data.rate) : 1, guess = () => Math.max(1, Math.ceil(secs * rate() * 1.3 + pics * 2) + used);
-      const cap = h("input", { type: "number", min: "1", max: "20000", step: "1", inputmode: "numeric", value: drafts.get(key) || String(guess()), oninput: () => drafts.set(key, cap.value) });
-      const sum = h("p", {}), say = () => { sum.textContent = `${count(l.length, "shot")}, ${secs} seconds of video. At ${rate()} ${rate() === 1 ? "credit" : "credits"} a second that is ${round(secs * rate())} credits with no retakes${pics ? `, plus about ${pics * 2} for ${pics === 1 ? "a picture of the place" : `pictures of ${pics} places`}` : ""}. The limit leaves room for some.`; }; say();
-      const price = h("input", { type: "number", min: "0.1", step: "0.05", inputmode: "decimal", value: String(rate()), onchange: guard(async () => { const v = Number(price.value); if (!(v > 0)) return toast("Put in a price."); await setField(e, "rate", v); e.data.rate = v; drafts.delete(key); cap.value = String(guess()); say(); }) });
-      const who = h("input", { value: e.data.clips || "Muse Video 2.0 on Higgsfield", maxlength: 80, onchange: guard(() => setField(e, "clips", who.value.trim())) });
-      return h("form", { class: "stack", onsubmit: guard(async (ev) => { ev.preventDefault(); await flush(); await api(`doc/${e.id}/run`, { v: "go", cap: Number(cap.value) }); drafts.delete(key); document.activeElement?.blur(); await sync(true); if (S.start && !openJob()) await startHere(engineAsk(e), e.id); else toast("Approved. Claude can make the clips now."); }) },
-        h("p", {}, r?.stale ? h("strong", {}, "The plan changed after you approved it, so it needs your OK again. ") : r ? h("strong", {}, "You stopped the clips. ") : null, "Watch the wireframe and read the storyboard first. After this, Claude spends your Higgsfield credits without asking for each clip."), sum,
-        h("div", { class: "row" }, h("a", { class: "btn small", href: base + "/wire" }, "Watch the wireframe"), h("a", { class: "btn small", href: base + "/shots" }, "See the storyboard")),
-        h("div", { class: "row okrow" }, field("Most credits it may use", cap), h("button", { class: "btn hot" }, S.start ? "Approve and start" : "Approve the plan")),
-        h("details", {}, h("summary", {}, "Which tool makes the clips"), h("div", { class: "row okrow" }, field("Tool", who), field("Credits a second", price))));
-    };
-    const money = () => r && h("div", { class: "stack meter" }, h("div", { class: "row end sm" }, h("span", {}, `${made} of ${l.length} clips made`), h("span", {}, `${used} of ${r.cap} credits used`)), h("div", { class: "bar", role: "img", "aria-label": `${used} of ${r.cap} credits used` }, h("i", { css: { width: Math.min(100, (used / r.cap) * 100) + "%" } })));
-    const bad = t.filter((x) => x.status === "bad").slice(0, 6);
-    const body = at < 3 ? [run(["Let Claude write the script", "Let Claude make the storyboard", "Let Claude make the wireframe"][at])]
-      : at === 3 ? [okForm()]
-      : at === 4 ? [money(), r.by === S.me.email ? run("Let Claude make the clips", ` I approved up to ${r.cap} credits.`) : h("p", {}, `${name(r.by)} approved this one with their own credits.`), h("div", {}, btn("Stop the clips", guard(async () => { await api(`doc/${e.id}/run`, { v: "stop" }); await sync(true); }), "small"))]
-      : at === 5 ? [money(), run("Let Claude put the cut together")]
-      : [money(), h("p", {}, "The cut is in. Watch it, then approve it or say what to change."), h("div", { class: "row" }, h("a", { class: "btn small hot", href: base + "/watch" }, "Watch it"))];
-    return h("section", { class: "engine", "aria-label": "Engine" }, h("div", { class: "row end" }, h("h2", {}, "Engine"), h("span", { class: "sm muted" }, at === 3 ? "Waiting on you" : at === 6 ? "All six steps done" : `Step ${at + 1} of 6`)),
-      h("ol", { class: "six" }, SIX.map((n, i) => h("li", { class: i < at ? "did" : i === at ? "here" : "", "aria-current": i === at ? "step" : null }, h("b", { "aria-hidden": "true" }, i < at ? "✓" : String(i + 1)), n))), body,
-      bad.length ? h("details", {}, h("summary", {}, `Tries that got thrown out (${t.filter((x) => x.status === "bad").length})`), h("ul", { class: "sm" }, bad.map((x) => h("li", {}, `${x.what}: ${x.why}`)))) : null);
+  /** What each step is called on the page. Claude still hears "wireframe". */
+  const SIXP = ["Script", "Storyboard", "Rough cartoon", "Your OK", "Clips", "Final cut"];
+  const shotSecs = (s) => Math.max(4, Number(s.data.secs) || 4);
+  const rateOf = (e) => (Number(e.data.rate) > 0 ? Number(e.data.rate) : 1);
+  const usedOn = (e) => round(takesFor(e.id).reduce((n, x) => n + x.credits, 0));
+  /** What some shots cost with no retakes, counting the pictures of their places that are still missing. */
+  const costOf = (e, l) => { const left = placesLeft(e), pics = [...new Set(l.map((s) => s.data.place || "the main place"))].filter((p) => left.includes(p)).length; return round(l.reduce((n, s) => n + shotSecs(s), 0) * rateOf(e) + pics * 2); };
+  /** A test is an OK for a few shots only, so the look can be judged before the whole episode is paid for. */
+  const testIds = (e) => (Array.isArray(e.data.run?.only) ? e.data.run.only.filter((id) => shots(e.id).some((s) => s.id === id)) : []);
+  const testDone = (e) => { const r = e.data.run, l = testIds(e); return !!r && r.on && !r.stale && l.length > 0 && l.every((id) => isClip(doc(id))) && shots(e.id).some((s) => !isClip(s)); };
+  const jobOn = (e) => (S.jobs || []).find((j) => j.about === e.id && openJob(j.email)?.id === j.id);
+  /** Three shots that say the most about the look: the one who talks most up close, two together, and one more face. */
+  function testPicks(e) {
+    const l = shots(e.id).filter((s) => !isClip(s)), saved = drafts.get("test" + e.id);
+    if (saved) return saved.filter((id) => l.some((s) => s.id === id));
+    const said = (s) => { const l = doc(s.data.say); return l ? ["", l.data.by || (doc(l.data.who) ? title(doc(l.data.who)) : ""), noAsides(l.data.text || "")] : (s.data.line || "").match(/^([^:]{1,40}):\s*(.+)$/) || []; }, cast = (s) => (Array.isArray(s.data.cast) ? s.data.cast : []);
+    const words = (s) => (said(s)[2] || "").trim().split(/\s+/).filter(Boolean).length, short = (a, b) => shotSecs(a) - shotSecs(b), talk = {};
+    for (const s of l) { const n = said(s)[1]; if (n) talk[n] = (talk[n] || 0) + 1; }
+    const order = Object.keys(talk).sort((a, b) => talk[b] - talk[a]);
+    const face = (n) => n && l.filter((s) => said(s)[1] === n && cast(s).length <= 1 && words(s) >= 3 && /close/i.test(s.data.what || "")).sort(short)[0];
+    const out = [face(order[0]), l.filter((s) => cast(s).length >= 2 && words(s) >= 2).sort(short)[0], face(order[1])].filter(Boolean);
+    for (const s of l) { if (out.length >= Math.min(3, l.length)) break; if (!out.includes(s)) out.push(s); }
+    return out.slice(0, 3).sort((a, b) => l.indexOf(a) - l.indexOf(b)).map((s) => s.id);
   }
-
-  // ---- the simple view --------------------------------------------------------
-  // One episode at a time in three steps, plus one page for what everyone is on. The full view is the rest of this file.
-  const simple = () => (S.me.view || (S.me.admin ? "full" : "simple")) === "simple";
-  const setView = guard(async (v) => { await flush(); await api("me/view", { view: v }); S.me.view = v; lastHash = null; if (location.hash.slice(1) && location.hash !== "#home") go("home"); await sync(true); });
-  /** What someone is on: what they picked, or else the unfinished episode of theirs that changed last. */
-  const focusOf = (email) => { const f = doc(S.members.find((m) => m.email === email)?.focus); return f?.kind === "episode" ? f : by("episode").filter((e) => e.created_by === email && e.data.stage !== "Done" && ekind(e) !== "intro").sort((a, b) => b.updated_at - a.updated_at)[0]; };
-  const onIt = (e) => S.members.filter((m) => focusOf(m.email)?.id === e.id);
+  const sixPills = (e) => { const fin = e.data.stage === "Done", at = fin ? 6 : engineAt(e); return h("ol", { class: "pills", "aria-label": at >= 6 ? "All six steps done" : `Step ${at + 1} of 6` }, SIXP.map((n, i) => h("li", { class: i < at ? "did" : i === at ? "here" : "", "aria-current": i === at ? "step" : null }, n, i < at && h("span", { class: "vh" }, " (done)")))); };
+  const sixBar = (e) => { const at = e.data.stage === "Done" ? 6 : engineAt(e); return h("span", { class: "sixbar", role: "img", "aria-label": at >= 6 ? "All six steps done" : `Step ${at + 1} of 6` }, SIXP.map((_, i) => h("i", { class: i < at ? "did" : i === at ? "here" : "" }))); };
+  /** One line on where an episode stands. */
+  function whereLine(e) {
+    if (e.data.stage === "Done") return "Finished";
+    const at = engineAt(e), l = shots(e.id), r = e.data.run;
+    if (jobOn(e)) return "Claude is working on it";
+    if (at === 6) return "The cut is in";
+    if (at === 3) return r?.stale ? "The plan changed. It needs an OK again" : "Step 4 of 6. Waiting for an OK";
+    if (at === 4) return testDone(e) ? "The test clips are in" : testIds(e).length ? `Testing ${count(testIds(e).length, "shot")}` : `Step 5 of 6. ${l.filter(isClip).length} of ${l.length} clips made`;
+    return ["Step 1 of 6. Needs a script", "Step 2 of 6. Needs a storyboard", "Step 3 of 6. Needs a rough cartoon", "", "", "Step 6 of 6. Ready to put together"][at];
+  }
+  /** One press starts the person's own Claude on a job. Until that is set up, it opens their Claude with the request typed in. */
+  function startBtn(label, text, about, cls = "hot big") {
+    const all = "Use my Workhouse connector. " + text;
+    if (!S.start) return h("a", { class: "btn " + cls, target: "_blank", rel: "noopener", href: "https://claude.ai/new?q=" + encodeURIComponent(all) }, label);
+    return openJob() ? h("p", { class: "sm muted" }, "Your Claude is busy with the last thing. It can start this when that is done.") : btn(label, guard(async () => { await flush(); await startHere(all, about); }), cls);
+  }
+  const toNotes = () => { const t = $(".epnotes .say textarea"); if (!t) return; t.scrollIntoView({ block: "center", behavior: "smooth" }); t.focus({ preventScroll: true }); };
+  function toolBox(e) {
+    const note = h("span", { class: "saved" });
+    const who = h("input", { value: e.data.clips || "Muse Video 2.0 on Higgsfield", maxlength: 80, onchange: guard(async () => { await setField(e, "clips", who.value.trim()); note.textContent = "Saved"; }) });
+    const price = h("input", { type: "number", min: "0.1", step: "0.05", inputmode: "decimal", value: String(rateOf(e)), onchange: guard(async () => { const v = Number(price.value); if (!(v > 0)) return toast("Put in a price."); await setField(e, "rate", v); note.textContent = "Saved"; }) });
+    modal("Which tool makes the clips", h("div", { class: "stack" }, h("p", { class: "sm muted" }, "This is only for the estimate. Claude checks the real price before every clip."), field("Tool", who), field("Credits a second", price), note), { light: true });
+  }
+  /** The one place credits get approved: a few test shots first or the whole episode, always with a limit. */
+  function okSheet(e, rest) {
+    const all = shots(e.id), left = all.filter((s) => !isClip(s)), used = usedOn(e), canTest = !rest && !all.some(isClip) && left.length > 3;
+    let mode = canTest ? "test" : "all", picks = canTest ? testPicks(e) : [], choosing = false, typed = null;
+    const body = h("div", { class: "stack oksheet" }), mine = () => (mode === "test" ? all.filter((s) => picks.includes(s.id)) : left);
+    const guess = () => Math.max(1, mode === "test" ? Math.ceil((costOf(e, mine()) * 1.15) / 5) * 5 : Math.ceil(costOf(e, mine()) * 1.3)) + Math.ceil(used);
+    const say = (l) => { const x = l.map((s) => all.indexOf(s) + 1); return x.length > 1 ? `Shots ${x.slice(0, -1).join(", ")} and ${x[x.length - 1]}` : x.length ? `Shot ${x[0]}` : "No shots picked"; };
+    const paint = () => {
+      const dl = d && $(".dlg", d), y = [d?.scrollTop, dl?.scrollTop, $(".picklist", body)?.scrollTop];
+      const label = () => `${mode === "test" ? "Start the test" : rest || used ? "Make the rest" : "Start the episode"}, up to ${typed ?? guess()} credits`;
+      const choice = (k, head, sub) => h("button", { type: "button", class: "choice", "aria-pressed": String(mode === k), onclick: () => { mode = k; typed = null; choosing = false; paint(); } }, h("strong", {}, head), h("span", { class: "sm muted" }, sub));
+      const num = h("input", { type: "number", min: "1", max: "20000", step: "1", inputmode: "numeric", "aria-label": "The most credits it may use", value: String(typed ?? guess()), oninput: () => { typed = Math.max(0, Math.floor(Number(num.value)) || 0); go1.textContent = label(); } });
+      const bump = (n) => () => { typed = Math.min(20000, Math.max(Math.ceil(used) + 1, (typed ?? guess()) + n)); paint(); };
+      const go1 = h("button", { type: "button", class: "btn hot big", onclick: guard(async () => {
+        const cap = typed ?? guess();
+        if (mode === "test" && !picks.length) return toast("Pick at least one shot for the test.");
+        if (!(cap > used)) return toast(`The limit has to be more than the ${used} already used.`);
+        go1.disabled = true;
+        try { await flush(); await api(`doc/${e.id}/run`, { v: "go", cap, ...(mode === "test" ? { only: picks } : {}) }); } finally { go1.disabled = false; }
+        drafts.delete("test" + e.id); d.close(); await sync(true);
+        if (S.start && !openJob()) await startHere("Use my Workhouse connector. " + engineAsk(e) + ` I approved up to ${cap} credits.`, e.id); else toast(S.start ? "Approved. Your Claude starts it when it is free." : "Approved. Now start your Claude on it.");
+      }) }, label());
+      const list = h("div", { class: "picklist" }, left.map((s) => h("label", { class: "row nowrap" }, h("input", { type: "checkbox", checked: picks.includes(s.id), onchange: (ev) => {
+        if (ev.target.checked && picks.length >= 6) { ev.target.checked = false; return toast("Six shots is the most for a test."); }
+        picks = ev.target.checked ? [...picks, s.id] : picks.filter((x) => x !== s.id); drafts.set("test" + e.id, picks); typed = null; paint();
+      } }), h("span", {}, `${all.indexOf(s) + 1}. ${s.data.what || "Shot"} (${shotSecs(s)}s)`))));
+      const secs = left.reduce((n, s) => n + shotSecs(s), 0), whole = `${left.length === all.length ? "All " : "The other "}${count(left.length, "shot")}, ${clock(secs)}. About ${costOf(e, left)} credits if every shot works first time.`;
+      body.replaceChildren(...[
+        canTest ? h("div", { class: "stack", role: "group", "aria-label": "How much to make" }, choice("test", `Test ${count(picks.length, "shot")} first`, `${say(all.filter((s) => picks.includes(s.id)))}. About ${costOf(e, all.filter((s) => picks.includes(s.id)))} credits. See the real look before paying for the rest.`), choice("all", "Make the whole episode", whole)) : h("p", {}, whole + (used ? ` ${used} used so far.` : "")),
+        mode === "test" && (choosing ? list : h("div", {}, h("button", { type: "button", class: "link", onclick: () => { choosing = true; paint(); } }, "Change the shots"))),
+        h("div", { class: "limit" }, h("div", { class: "grow" }, h("strong", {}, "The most it may spend"), h("p", { class: "sm muted" }, used ? `Retakes count too, and so do the ${used} already used.` : "Retakes and place pictures count too.")), h("div", { class: "row nowrap" }, btn("\u2212", bump(-5), "sq", { "aria-label": "Lower the limit" }), num, btn("+", bump(5), "sq", { "aria-label": "Raise the limit" }))),
+        go1, h("p", { class: "sm muted" }, "Claude stops at the limit and you can stop it sooner. Three bad tries at one shot and it asks you."),
+      ].filter(Boolean));
+      if (d) { d.scrollTop = y[0] || 0; if (dl) dl.scrollTop = y[1] || 0; } if ($(".picklist", body)) $(".picklist", body).scrollTop = y[2] || 0;
+    };
+    let d = null; paint();
+    d = modal(`OK to make "${title(e)}"?`, body, { light: true });
+  }
+  /** What is next on an episode, with the one button that moves it on. */
+  function panel(e) {
+    const at = engineAt(e), l = shots(e.id), r = e.data.run, used = usedOn(e), made = l.filter(isClip).length, job = jobOn(e), mine = r?.by === S.me.email;
+    const box = (t, ok, ...kids) => h("section", { class: "panel", "aria-label": "What is next" }, h("p", { class: "eyebrow" + (ok ? " ok" : "") }, t), kids);
+    const stat = (n, t) => h("div", {}, h("b", {}, String(n)), h("span", {}, t));
+    const meter = () => r && h("div", { class: "stack meter" }, h("div", { class: "bar", role: "img", "aria-label": `${used} of ${r.cap} credits used` }, h("i", { css: { width: Math.min(100, (used / r.cap) * 100) + "%" } })), h("div", { class: "row end sm" }, h("span", {}, `${made} of ${l.length} clips made`), h("span", {}, `${used} of ${r.cap} credits used`)));
+    const away = () => !S.start && h("p", { class: "sm muted" }, "This opens your Claude in a new tab. ", h("a", { href: "#people" }, "Set it up to start from here."));
+    const changes = () => btn("Ask for changes", toNotes, "wide");
+    const stop = () => btn("Stop the clips", guard(async () => { await api(`doc/${e.id}/run`, { v: "stop" }); await sync(true); }), "wide");
+    if (e.data.stage === "Done") return box("FINISHED", 1, h("p", { class: "lead" }, "This one is done."));
+    if (job) return box("CLAUDE IS ON IT", 1, h("p", { class: "lead" }, job.said || "Working on it"), at >= 4 && meter(), h("p", { class: "sm muted" }, "You can close this. Home will say when there is something to look at."), at === 4 && mine && stop());
+    if (at < 3) return box(`STEP ${at + 1} OF 6`, 0, h("p", { class: "lead" }, ["Claude can write the script from the pitch.", "The script is in. Claude can split it into shots.", "The shots are in. Claude can make the rough cartoon."][at]), startBtn(["Write the script", "Make the storyboard", "Make the rough cartoon"][at], engineAsk(e), e.id), away(), at === 0 && h("a", { class: "btn wide", href: `#episode-${e.id}/script` }, "I'll write it myself"));
+    if (at === 3) return box("WAITING FOR YOUR OK", 0, h("p", { class: "lead" }, r?.stale ? "The plan changed after it was approved, so it needs an OK again." : r ? "The clips were stopped. Say go to carry on." : "Watch it. If the story works, say go and Claude makes the real clips."),
+      h("div", { class: "stats" }, stat(l.length, l.length === 1 ? "shot" : "shots"), stat(costOf(e, l.filter((s) => !isClip(s))), "credits, no retakes"), used ? stat(used, "used so far") : null),
+      btn("OK, make it", () => okSheet(e), "hot big"), changes(), h("p", { class: "sm muted" }, "Nothing is spent until you set a limit on the next screen."));
+    if (at === 4 && testDone(e)) return box("THE TEST IS IN", 1, h("p", { class: "lead" }, `Watch the ${count(testIds(e).length, "test clip")}. If you like the look, make the rest.`), grid(testIds(e).map((id) => doc(doc(id).data.file)).filter(Boolean), null, true), meter(), btn("Make the rest", () => okSheet(e, true), "hot big"), changes());
+    if (at === 4) { const bad = takesFor(e.id).filter((x) => x.status === "bad"), test = testIds(e).length;
+      return box(test ? "THE TEST IS APPROVED" : "THE CLIPS ARE APPROVED", 1, h("p", { class: "lead" }, !mine ? `${name(r.by)} approved this one with their own credits.` : made || used ? "Claude can carry on where it stopped." : test ? `Claude can make the ${count(test, "test shot")} now.` : "Claude can make the clips now."), meter(),
+        mine && startBtn(made || used ? "Keep going" : test ? "Start the test" : "Start the clips", engineAsk(e) + ` I approved up to ${r.cap} credits.`, e.id), mine && away(), stop(),
+        bad.length ? h("details", {}, h("summary", {}, `Tries that got thrown out (${bad.length})`), h("ul", { class: "sm" }, bad.slice(0, 6).map((x) => h("li", {}, `${x.what}: ${x.why}`)))) : null); }
+    if (at === 5) return box("STEP 6 OF 6", 0, h("p", { class: "lead" }, "Every shot has its clip. Claude can put the cut together."), meter(), startBtn("Put the cut together", engineAsk(e), e.id), away());
+    return box("THE CUT IS IN", 1, h("p", { class: "lead" }, "Watch it, then approve it or say what to change."), meter());
+  }
   const CLAIM = 2 * 24 * 3600e3;
   const makerOf = (s) => (s.data.maker && s.data.status === "Making it" && Date.now() - s.data.makerAt < CLAIM ? s.data.maker : "");
   /** "I'm making this", so two people never make (or pay for) the same shot. */
@@ -879,75 +942,62 @@
       return h("div", { class: "job " + (on ? "on" : quiet ? "failed" : j.status) }, h("div", { class: "grow" }, h("strong", {}, on ? `${who} is working` : quiet ? `${who} went quiet` : j.status === "done" ? `${who} is finished` : j.status === "stopped" ? "Stopped" : `${who} could not finish`, e && [" on ", h("a", { href: "#episode-" + e.id }, title(e))]), h("p", { class: "sm" }, quiet ? `The last thing it said was "${j.said}". You can start it again, it picks up where it stopped.` : j.said)),
         me && h("div", { class: "row" }, j.link && h("a", { class: "btn small", href: j.link, target: "_blank", rel: "noopener" }, "See its work"), on ? btn("Stop", guard(async () => { await api("start/stop", { id: j.id }); await sync(true); }), "small") : btn("Got it", () => { closed.add(j.id); try { localStorage.setItem("wh-jobs-seen", JSON.stringify([...closed].slice(-60))); } catch {} draw(); }, "small"))); }));
   }
-  const TASK = "You are started by a button in the Workhouse. First call next_request on my Workhouse connector. It gives you what I just asked for there, signed in as myself, so do exactly that request and nothing else. If nothing is waiting, stop.\n\nHow to work:\n- Use only my Workhouse, Higgsfield and ElevenLabs connectors.\n- Call report each time you start a new part, in one short plain sentence. If report says the request was stopped, stop at once.\n- For an episode, call next_step, do what it says, and call it again, until it says it is waiting for a person.\n- I approve paid clips in the Workhouse with a spending limit. Inside that limit you do not need to ask me again. Before each paid picture or clip, check the real price and call start_take. If it says no, do not make it. Never spend credits any other way, and never buy credits.\n- Nobody is here to answer questions. When you need me, finish with report, done: true, and say what you need.\n- When you are finished, call report with done: true and say what you made and the credits used.";
+  const TASK = "You are started by a button in the Workhouse. First call next_request on my Workhouse connector. It gives you what I just asked for there, signed in as myself, so do exactly that request and nothing else. If nothing is waiting, stop.\n\nHow to work:\n- Use only my Workhouse, Higgsfield and ElevenLabs connectors.\n- Call report each time you start a new part, in one short plain sentence. If report says the request was stopped, stop at once.\n- For an episode, call next_step, do what it says, and call it again, until it says it is waiting for a person.\n- Every job from next_step names its own agent. Give each job to a fresh agent with exactly the brief it hands you, and use a second fresh agent as the checker when it asks for one. The one who makes something never checks it.\n- I approve paid clips in the Workhouse with a spending limit. Inside that limit you do not need to ask me again. Before each paid picture or clip, check the real price and call start_take. If it says no, do not make it. Never spend credits any other way, and never buy credits.\n- Nobody is here to answer questions. When you need me, finish with report, done: true, and say what you need.\n- When you are finished, call report with done: true and say what you made and the credits used.";
   function startBox() {
     const url = h("input", { placeholder: "https://api.anthropic.com/.../fire", autocomplete: "off", spellcheck: "false" }), code = h("input", { type: "password", placeholder: "sk-ant-...", autocomplete: "off" });
-    if (S.start) return h("div", { class: "box" }, h("h3", {}, "Start Claude from here"), h("p", {}, "It is on. The orange Start it here buttons run your own Claude in the background, on your own plan."), h("div", {}, btn("Turn it off", guard(async () => { await api("start/off", {}); await sync(true); toast("Turned off"); }), "small")));
+    if (S.start) return h("div", { class: "box" }, h("h3", {}, "Start Claude from here"), h("p", {}, "It is on. The orange Start it here buttons run your own Claude in the background, on your own plan."), h("div", { class: "row" }, btn("Test it, no credits", guard(async () => { await startHere("This is only a test and costs nothing. Do not open any episode and do not make anything. Call report once with done: true and this text: It works.", ""); }), "small hot"), btn("Turn it off", guard(async () => { await api("start/off", {}); await sync(true); toast("Turned off"); }), "small")));
     return h("div", { class: "box" }, h("h3", {}, "Start Claude from here"), h("p", {}, "Press a button in the Workhouse and your own Claude does the work in the background, on your own plan. Set it up once, on a computer. Connect your Claude first."),
       h("ol", { class: "steps2" }, h("li", {}, "Open ", h("a", { href: "https://claude.ai/code/routines", target: "_blank", rel: "noopener" }, "your Claude tasks"), " and make a new one called Workhouse helper. ", "Paste these instructions into it:", h("div", { class: "row" }, btn([icon("copy"), "Copy the instructions"], copy(TASK), "small"))), h("li", {}, "Under Trigger, add ", h("strong", {}, "API"), ". Keep the Workhouse and Higgsfield connectors on, and ElevenLabs if you use it. Take the others off."), h("li", {}, "Copy the ", h("strong", {}, "Fire URL"), ", press ", h("strong", {}, "Generate token"), ", and put both here. The token is only shown once.")),
       h("form", { class: "stack", onsubmit: guard(async (ev) => { ev.preventDefault(); await api("start/save", { url: url.value.trim(), code: code.value.trim() }); code.value = ""; await sync(true); toast("It is on"); }) }, field("Fire URL", url), field("Token", code), h("p", { class: "sm muted" }, "The token can only start this one task. It is stored encrypted and never shown again. Use your own, never someone else's."), h("div", {}, h("button", { class: "btn hot" }, "Turn it on"))));
   }
-  const setFocus = guard(async (id) => { await api("me/focus", { id }); go("home"); await sync(true); });
-  function pickFocus() {
-    const eps = by("episode").filter((e) => ekind(e) !== "intro").sort((a, b) => Number(b.created_by === S.me.email) - Number(a.created_by === S.me.email) || b.updated_at - a.updated_at), t = h("input", { placeholder: "What's it called?", "aria-label": "Name of a new episode", maxlength: 200 });
-    const row = (e) => { const w = onIt(e).filter((m) => m.email !== S.me.email); return h("button", { type: "button", onclick: guard(async () => { if (w.length && !(await sure(`${w.map((m) => m.name).join(" and ")} is on "${title(e)}" right now. Work on it together?`, "Yes, together"))) return; d.close(); await setFocus(e.id); }) }, h("span", { class: "mini" }, epCover(e)), h("span", { class: "grow" }, h("strong", {}, title(e)), h("span", { class: "sm muted" }, [doc(e.show_id) && title(doc(e.show_id)), w.length ? `${w.map((m) => m.name).join(" and ")} is on this` : `started by ${name(e.created_by)}`].filter(Boolean).join(", ")))); };
-    const show = by("show").length > 1 && showPick(focusOf(S.me.email)?.show_id || by("show")[0]?.id);
-    const d = modal("What are you working on?", [h("div", { class: "found" }, eps.slice(0, 30).map(row)), h("form", { class: "stack box", onsubmit: guard(async (ev) => { ev.preventDefault(); const v = t.value.trim(); if (!v) return t.focus(); const twin = eps.find((e) => squash(title(e)) === squash(v)); if (twin && !(await sure(`There is already an episode called "${title(twin)}". Make a second one?`, "Make another"))) return; const x = await api("doc", { kind: "episode", show_id: show ? show.value || null : by("show")[0]?.id || null, data: { title: v, type: "episode", stage: "Idea" } }); d.close(); await setFocus(x.id); }) }, h("strong", {}, "Or start a new one"), t, show && field("Show", show), h("button", { class: "btn hot" }, "Start it"))], { light: true });
-  }
-  const STEPS3 = [["write", "Write it"], ["see", "See it"], ["make", "Make it"]];
-  function simpleEpisode(e, tab, base) {
-    const note = h("span", { class: "saved" }), list = shots(e.id), finals = videos(e), script = scriptOf(e), text = e.data.wire, T = title(e), kit = { episode_id: e.id, show_id: e.show_id || "" }, mates = others(), mine = focusOf(S.me.email)?.id === e.id, on = onIt(e).filter((m) => m.email !== S.me.email);
-    if (tab === "script") return [crumb(base + "/write", "Done writing"), h("div", { class: "row end" }, h("h1", {}, T), note), scriptPage(e, note)];
-    tab = { shots: "make", files: "make", wire: "see", watch: "see", talk: "write" }[tab] || (STEPS3.some(([k]) => k === tab) ? tab : finals.length || text ? "see" : "write");
-    const did = { write: !!script, see: !!text || !!finals.length, make: list.length > 0 && list.every((s) => doc(s.data.file)) };
-    const body = {
-      write: () => [h("div", { class: "stack" }, h("h2", {}, "What happens?"), quiet(e, "pitch", note, { class: "quiet sheet", placeholder: "Tell it like you'd tell a friend. A few lines is plenty.", "aria-label": "What happens in this episode" }, true)),
-        script ? h("div", { class: "stack" }, h("div", { class: "row end" }, h("h2", {}, "The script"), h("a", { class: "btn small", href: `#${base}/script` }, "Change it")), h("div", { class: "scriptview" }, script)) : null,
-        askClaude(script ? "Want changes? Ask your Claude" : "Let your Claude write the script", script ? `Read my episode "${T}" and make the script funnier, but keep it calm and gentle for little kids. Show me the changes before you save.` : `Read my episode "${T}" and write a script for it with our characters. Show me first, then save it.`),
-        !script && h("div", {}, h("a", { class: "btn", href: `#${base}/script` }, "I'll write it myself"))],
-      see: () => { const w = text ? wirePage(e, note)[0] : null; return [finals.length ? finals.map(playerFor) : null, w, askClaude(text ? "Want something different?" : "Turn it into a rough cartoon", text ? `Change the wireframe of my episode "${T}". Here is what I want:` : `Make a 2 minute wireframe for my episode "${T}" so I can watch it in the Workhouse.`, text && "Make the ending funnier..."), !text && !finals.length && h("p", { class: "muted" }, "It shows up right here a few seconds after your Claude saves it.")]; },
-      make: () => { const ids = list.map((s) => s.id); return [h("p", {}, "The real pictures and clips. Press \"I'll make this\" before you start one, so nobody else makes it too."),
-        list.length ? h("div", { class: "makes" }, list.map((s, i) => { const f = doc(s.data.file); return h("article", {}, h("button", { type: "button", class: "pic", "aria-label": `Open shot ${i + 1}`, onclick: () => openShot(s.id, ids) }, pic(f) || h("b", {}, String(i + 1)), f && isVid(f) && h("i")), h("div", { class: "stack" }, h("strong", {}, `${i + 1}. ${s.data.what || "Shot"}`), h("div", { class: "row" }, f ? h("span", { class: "claim done" }, isVid(f) ? "Clip is in" : "Picture is in") : null, f && isVid(f) ? null : claimBtn(s), s.data.prompt && btn([icon("copy"), "Prompt"], copy(s.data.prompt), "small"), btn([icon("up"), f ? "Swap" : "Add it"], () => chooseFiles({ ...kit, type: "shot", then: async (id) => { await api("doc/" + s.id, { set: { file: id, status: "Got it" } }); } }), "small")))); })) : null,
-        list.length ? askClaude("Let your Claude make one", `Open my episode "${T}", read the look guide, and help me make the next shot nobody has taken, using my Higgsfield. Tell me the cost first.`) : askClaude("First, split it into shots", `Read my episode "${T}" and the look guide, then add a storyboard with a short prompt for each shot. Show me the list first.`),
-        h("div", { class: "row" }, btn([icon("up"), "Upload files"], () => upload(kit)), btn([icon("file"), "How we make it match"], guard(async () => { modal("How our videos match", h("pre", { class: "guide" }, await wireFile("look.md")), { cls: "wide" }); }))), (() => { const fs = files((f) => f.episode_id === e.id && !isFinal(f) && !list.some((s) => s.data.file === f.id)); return fs.length ? sect("Other files for this one", null, grid(fs)) : null; })()]; },
-    }[tab]();
-    return [h("div", { class: "top" }, h("div", { class: "row end" }, h("span", { class: "muted" }, mine ? "You're working on" : on.length ? `${on.map((m) => m.name).join(" and ")} is working on` : "Episode"), h("div", { class: "row" }, !mine && btn("Work on this", () => setFocus(e.id), "small hot"), btn(mine ? "Switch" : "Back to mine", mine ? pickFocus : () => go("home"), "small"))), h("div", { class: "row nowrap" }, h("div", { class: "grow" }, quiet(e, "title", note, { class: "quiet h1", "aria-label": "Episode title" })), note),
-      h("nav", { class: "steps3", "aria-label": "Steps" }, STEPS3.map(([k, t], i) => h("a", { href: `#${base}/${k}`, "aria-current": k === tab ? "page" : null, class: did[k] ? "did" : "" }, h("b", { "aria-hidden": "true" }, did[k] ? "✓" : String(i + 1)), t, did[k] ? h("span", { class: "vh" }, " (done)") : null)))),
-      engineCard(e), h("div", { class: "stack gap" }, body), sect("Talk about it", mates.length ? h("button", { type: "button", class: "link", onclick: () => tell(doc(e.id) || e) }, mates.length > 1 ? "Send it to someone" : `Send it to ${mates[0].name}`) : null, talk(e.id))];
-  }
-  function whoCard(m) {
-    const e = focusOf(m.email), l = by("shot").filter((s) => makerOf(s) === m.email), me = m.email === S.me.email;
-    return h("article", { class: "whocard" }, h("div", { class: "row nowrap" }, face(m.email), h("div", { class: "grow" }, h("strong", {}, me ? "You" : m.name), h("div", { class: "sm muted" }, m.last_seen ? (S.now - m.last_seen < 45000 ? "Here now" : `Here ${ago(m.last_seen)}`) : "Has not opened it yet"))),
-      e ? h("a", { href: me && simple() ? "#home" : "#episode-" + e.id }, h("span", { class: "pic" }, epCover(e)), h("strong", {}, title(e)), h("span", { class: "sm muted" }, nextStep(e)[0])) : h("p", { class: "muted" }, "Nothing picked yet."),
-      l.length ? h("p", { class: "sm" }, `Making now: ${l.map((s) => s.data.what || "a shot").join(", ")}`) : null, me && btn(e ? "Switch" : "Pick something", pickFocus, "small"));
-  }
-  const together = () => [h("h1", {}, "Together"), pickLine(), h("div", { class: "whos" }, S.members.map(whoCard)), sect("Ideas", null, h("div", {}, quickAdd("Type an idea. Bad ones count.", "idea-simple", (v) => ({ kind: "idea", show_id: focusOf(S.me.email)?.show_id || null, data: { title: v } })), h("div", { class: "news" }, by("idea").filter((d) => !doc(d.data.used) && !isConcept(d)).sort((a, b) => b.created_at - a.created_at).slice(0, 5).map((d) => h("button", { type: "button", onclick: () => ideaBox(d) }, face(d.created_by), h("span", {}, title(d))))))), knowBox(), sect("Chat", null, h("div", { class: "narrow" }, talk("chat", null, "Message everyone"), h("span", { id: "chatend" })))];
-  function simplePage(r) {
-    if (r.key === "together" || r.key === "chat") { ls.set("chat", String(Math.max(0, ...comments("chat").map((c) => c.id)))); return together(); }
-    if (r.key === "people") return pages.people();
-    if (r.key === "pick") return pickPage();
-    if (r.key === "know") return pages.know();
-    if (r.key === "guide") { const d = doc(r.id); return d?.kind === "guide" ? guidePage(d) : null; }
-    if (r.key === "episode") { const d = doc(r.id); return d?.kind === "episode" ? simpleEpisode(d, r.tab, "episode-" + d.id) : null; }
-    if (r.key === "file") { const f = doc(r.id), e = doc(f?.episode_id); setTimeout(() => openFile(r.id), 0); return e ? simpleEpisode(e, "make", "episode-" + e.id) : together(); }
-    if (r.key === "character") { const d = doc(r.id); return d?.kind === "character" ? characterPage(d) : null; }
-    const e = focusOf(S.me.email);
-    return e ? [pickLine(), simpleEpisode(e, TABS3[r.key] ? r.key : r.tab, "home")] : [h("h1", {}, `Hey ${S.me.name}`), pickLine(), none("episode", "Pick the one thing you want to work on. Everything else stays out of the way.", "Pick an episode", pickFocus)];
-  }
-  const TABS3 = { write: 1, see: 1, make: 1 };
 
   const pages = {
     pick: pickPage,
     home() {
-      const shows = by("show"), eps = by("episode").filter((e) => e.data.stage !== "Done").sort((a, b) => b.updated_at - a.updated_at), mine = by("task").filter((t) => !t.data.done && (!t.data.who || t.data.who === S.me.email)).sort((a, b) => (a.data.due || "9").localeCompare(b.data.due || "9"));
-      if (newsFrom === null) newsFrom = Number(ls.get("news") || 0);
-      if (S.log.length) ls.set("news", String(S.log[0].id));
-      if (!shows.length) return [h("h1", {}, `Hey ${S.me.name}`), none("shows", "Everything lives inside a show. Make one, then fill it with episodes, characters and pictures.", "New show", () => add("show"))];
-      const e = eps[0], done = newest(files(isFinal)).slice(0, 8);
-      const hero = e && (() => { const [msg, tab, label] = nextStep(e); return h("section", { class: "hero" }, h("a", { class: "pic", href: `#episode-${e.id}`, "aria-label": title(e) }, epCover(e)), h("div", { class: "stack" }, h("p", { class: "muted" }, "Pick up where you left off"), h("h2", {}, title(e)), h("div", { class: "row" }, showTag(e.show_id), steps(e), h("span", { class: "sm muted" }, STAGES[stageNo(e)])), h("p", {}, msg), h("div", { class: "row" }, h("a", { class: "btn hot", href: `#episode-${e.id}/${tab}` }, label), eps[1] && h("a", { class: "btn", href: "#show-all/episodes" }, `See all ${eps.length} in the works`)))); })();
-      return [h("h1", {}, `Hey ${S.me.name}`), pickLine(), hero, h("div", { class: "two homecols" }, h("div", { class: "stack gap" }, S.members.length > 1 ? sect("Who's on what", null, h("div", { class: "whos" }, S.members.map(whoCard))) : null, sect("Shows", null, h("div", { class: "cards trio" }, shows.map(showCard))), done.length ? sect("Watch", null, grid(done)) : null),
-        h("div", { class: "stack gap" }, sect("Your to-dos", h("a", { href: "#todo" }, "See all"), h("div", {}, taskAdd(), mine.slice(0, 5).map(taskRow), !mine.length && h("p", { class: "muted sm pad8" }, "Nothing waiting on you."))),
-          knowBox(), noteLog(), sect("What's new", null, h("div", { class: "news" }, S.log.slice(0, 8).map((l) => newsRow(l, l.id > newsFrom && l.email !== S.me.email)), !S.log.length && h("p", { class: "muted sm" }, "Everything you all do shows up here.")))))];
+      const show = doc(myShow()), inn = (d) => !show || d.show_id === show.id, me = S.me.email;
+      if (!by("show").length) return [h("h1", {}, `Hey ${S.me.name}`), none("shows", "Everything lives inside a show. Make one, then fill it with episodes, characters and pictures.", "New show", () => add("show"))];
+      const eps = by("episode").filter((e) => inn(e) && e.data.stage !== "Done" && ekind(e) !== "intro").sort((a, b) => b.updated_at - a.updated_at), need = [];
+      // What is waiting on this person, most pressing first. Each is one line and one place to go.
+      for (const e of eps) {
+        const at = engineAt(e), l = shots(e.id), r = e.data.run, T = title(e), own = e.created_by === me, okd = !!r && r.on && !r.stale && r.by === me, busy = !!jobOn(e), hash = "#episode-" + e.id;
+        const cut = videos(e).find((f) => !(f.data.yes || []).includes(me) && !(f.data.no || []).includes(me));
+        const stuck = okd ? l.filter((s) => !isClip(s) && takesFor(e.id).filter((t) => t.shot_id === s.id && t.status === "bad" && t.created_at >= r.at).length >= 3).length : 0;
+        const put = (rank, line, label, short, tail, sub = "") => need.push({ e, rank, hash, head: T, line, label, short, tail, sub });
+        if (cut) put(1, cut.created_by === me ? "The cut is in. Watch it, then approve it or say what to change." : `${name(cut.created_by)} finished a cut. Watch it and leave a note.`, "Watch the cut", cut.created_by === me ? `The cut of ${T} is in` : `${name(cut.created_by)} finished a cut of ${T}`, "Watch it and leave a note");
+        else if (busy) continue;
+        else if (at === 4 && okd && testDone(e)) put(0, "The test clips are in. Watch them, then make the rest or say what to change.", "Watch the test", `The test clips of ${T} are in`, "Watch them", `${usedOn(e)} of ${r.cap} credits used.`);
+        else if (stuck) put(0, `${count(stuck, "shot")} did not work after 3 tries. Say what to change.`, "Open it", `${T} is stuck on ${count(stuck, "shot")}`, "Say what to change");
+        else if (at === 3 && own) put(0, r?.stale ? "The plan changed, so it needs your OK again." : "The plan is ready. Watch the rough cartoon, then say go.", "Watch the plan", `${T} is ready for your OK`, "Watch the plan", `${count(l.length, "shot")}, about ${costOf(e, l.filter((s) => !isClip(s)))} credits. ${usedOn(e) ? usedOn(e) + " used so far." : "Nothing spent yet."}`);
+        else if (at === 4 && okd) put(2, "It is approved. Start Claude on the clips.", "Open it", `${T} is approved`, "Start the clips");
+        else if (at === 5 && own) put(2, "Every shot has its clip. Claude can put the cut together.", "Open it", `${T} is ready to put together`, "Start the cut");
+        else if (at < 3 && own) put(3, ["Claude can write the script.", "Claude can make the storyboard.", "Claude can make the rough cartoon."][at], "Open it", `${T} needs ${["a script", "a storyboard", "a rough cartoon"][at]}`, "Claude can make it");
+      }
+      const ideas = toPick().length, mine = by("task").filter((t) => !t.data.done && (!t.data.who || t.data.who === me));
+      if (ideas) need.push({ rank: 2, hash: "#pick", head: `${count(ideas, "episode idea")} to pick from`, line: "Keep the good ones, tweak the close ones, toss the rest.", label: "Pick ideas", short: `${count(ideas, "episode idea")} to pick from`, tail: "Keep, tweak or toss" });
+      if (mine.length) need.push({ rank: 4, hash: "#todo", head: count(mine.length, "to-do"), line: title(mine[0]), label: "Open the to-dos", short: `${count(mine.length, "to-do")} open`, tail: title(mine[0]) });
+      need.sort((a, b) => a.rank - b.rank);
+      const top = need[0], rest = need.slice(1, 6), img = top?.e && pic(doc(top.e.data.cover) || files((f) => f.episode_id === top.e.id && f.data.thumb)[0]);
+      const hero = top ? h("section", { class: "hero" + (img ? "" : " nopic") }, img && h("a", { class: "pic", href: top.hash, "aria-label": top.head }, img), h("div", { class: "stack" }, h("h2", {}, top.head), h("p", { class: "lead" }, top.line), top.sub && h("p", { class: "sm muted" }, top.sub), h("div", {}, h("a", { class: "btn hot big", href: top.hash }, top.label))))
+        : h("section", { class: "hero nopic" }, h("div", { class: "stack" }, h("h2", {}, "Nothing needs you right now"), h("p", { class: "lead" }, eps.length ? "Everything in the works is moving, or waiting on someone else." : "Pick an idea to start an episode."), h("div", {}, h("a", { class: "btn hot big", href: "#pick" }, "Go to Ideas"))));
+      const base = show ? "show-" + show.id : "show-all";
+      return [h("h1", {}, `Hey ${S.me.name}`),
+        h("div", { class: "stack" }, h("p", { class: "eyebrow" + (top && top.rank > 1 ? " ok" : "") }, !top ? "ALL CLEAR" : top.rank <= 1 ? "ONE THING NEEDS YOU" : "NEXT UP"), hero),
+        rest.length ? sect("When you have a minute", null, h("div", { class: "rows" }, rest.map((n) => h("a", { class: "rowlink", href: n.hash }, h("span", { class: "grow" }, h("strong", {}, n.short), h("span", { class: "muted" }, " " + n.tail)), icon("next"))))) : null,
+        eps.length ? sect("In the works", eps.length > 6 ? h("a", { href: `#${base}/episodes` }, `See all ${eps.length}`) : null, h("div", { class: "works" }, eps.slice(0, 6).map((e) => h("a", { class: "work", href: "#episode-" + e.id }, h("strong", {}, title(e)), sixBar(e), h("span", { class: "sm muted" }, (e.created_by !== me ? name(e.created_by) + ". " : "") + whereLine(e)))))) : null,
+        h("p", { class: "sm muted morenote" }, "Finished videos, files, chat, to-dos and your other shows are under ", h("a", { href: "#more" }, "More"), ". Nothing was deleted.")];
+    },
+    more() {
+      const s = doc(myShow()), base = s ? "show-" + s.id : "show-all", inn = (d) => !s || d.show_id === s.id, me = S.me.email;
+      const seen = Number(ls.get("chat") || 0), fresh = comments("chat").filter((c) => c.id > seen && c.email !== me).length, todo = by("task").filter((t) => !t.data.done && (!t.data.who || t.data.who === me)).length;
+      const inner = (ic, t, sub) => [icon(ic), h("span", { class: "grow" }, h("strong", {}, t), sub ? h("span", { class: "muted" }, " " + sub) : null), icon("next")];
+      const link = (hash, ic, t, sub) => h("a", { class: "rowlink", href: "#" + hash }, inner(ic, t, sub)), act = (fn, ic, t, sub) => h("button", { type: "button", class: "rowlink", onclick: fn }, inner(ic, t, sub));
+      return [h("h1", {}, "More"),
+        sect(s ? title(s) : "All shows", null, h("div", { class: "rows" }, link(base + "/files", "file", "Files", count(files(inn).length, "file")), link(base + "/prompts", "prompt", "Prompts", "Ones that worked"), s && link(base + "/about", "shows", "About this show", "Its name, cover and rules"))),
+        sect("Everyone", null, h("div", { class: "rows" }, link("chat", "chat", "Chat", fresh ? `${fresh} new` : "For anything not about one episode"), link("todo", "todo", "To-dos", todo ? `${todo} open` : "All clear"), link("know", "book", "Good to know", "What we've learned"))),
+        sect("Add", null, h("div", { class: "rows" }, act(() => upload(ctx()), "up", "Upload files", "Videos, pictures, songs"), act(addMenu, "plus", "Add something else", "An episode, a character, a prompt, a show"))),
+        sect("Shows", null, h("div", { class: "cards trio" }, by("show").map(showCard), newShow())),
+        sect("Settings", null, h("div", { class: "rows" }, link("people", "star", "People and settings", "Who's in, your Claude, trash and backups"))),
+        noteLog(), S.log.length ? sect("What's new", null, h("div", { class: "news" }, S.log.slice(0, 8).map((l) => newsRow(l, false)))) : null];
     },
     shows: () => [h("h1", {}, "Shows"), h("div", { class: "cards" }, by("show").map(showCard), newShow()), h("div", {}, h("a", { class: "btn", href: "#show-all/episodes" }, "See everything from all shows"))],
     todo() {
@@ -958,7 +1008,6 @@
       ls.set("chat", String(Math.max(0, ...comments("chat").map((c) => c.id)))); if (lastHash !== "chat") setTimeout(() => scrollTo(0, document.body.scrollHeight), 30);
       return [h("div", {}, h("h1", {}, "Chat"), h("p", { class: "muted" }, "For anything that doesn't belong to one episode or picture.")), h("div", { class: "chat narrow" }, talk("chat", null, "Message everyone"), h("span", { id: "chatend" }))];
     },
-    together,
     know() {
       const all = guides(), topics = [...new Set(all.map(topicOf))];
       return [h("div", { class: "row end" }, h("div", { class: "grow" }, h("h1", {}, "Good to know"), h("p", { class: "muted" }, "What we've learned about making the shows and running the channel.")), btn([icon("plus"), "New page"], () => add("guide"), "hot")),
@@ -970,7 +1019,7 @@
       return [h("h1", {}, "People and settings"), h("div", { class: "two even" }, h("div", { class: "stack gap" }, sect("Who's in", null, S.members.map((m) => h("div", { class: "row nowrap person" }, face(m.email), h("div", { class: "grow" }, h("strong", {}, m.name), h("div", { class: "sm muted" }, m.email), h("div", { class: "sm muted" }, m.last_seen ? "Last here " + ago(m.last_seen) : "Has not opened it yet")), S.me.admin && m.email !== S.me.email && btn("Remove", guard(async () => { if (await sure(`Remove ${m.name}? Their work stays.`, "Remove")) { await api("members/remove", { email: m.email }); await sync(true); } }), "small bad")))),
         S.me.admin && h("form", { class: "box", onsubmit: act(async (e) => { e.preventDefault(); await api("members", { email: e1.value, name: n1.value }); toast("Added. Now send them the link."); }) }, h("h3", {}, "Let someone in"), field("Name", n1), field("Email they will sign in with", e1), h("div", { class: "row" }, h("button", { class: "btn hot" }, "Add them"), btn([icon("copy"), "Copy the link"], copy(link))), h("p", { class: "sm muted" }, "They open the link, type that email, and get a code. No password. They cannot see your clients."))),
         h("div", { class: "stack gap" }, h("form", { class: "box", onsubmit: act(async (e) => { e.preventDefault(); await api("me", { name: nm.value, alerts: al.checked }); toast("Saved"); }) }, h("h3", {}, "You"), field("Your name", nm), S.mail && h("label", { class: "row nowrap" }, al, h("span", {}, "Email me when the others add or say something (at most every 15 minutes)")), h("div", {}, h("button", { class: "btn hot" }, "Save"))),
-          h("div", { class: "box" }, h("h3", {}, "How much to show"), h("p", { class: "sm muted" }, "Simple shows one episode at a time. Full shows everything. Switch any time, nothing is lost."), seg("View", [["simple", "Simple"], ["full", "Full"]], simple() ? "simple" : "full", setView)), claudeBox(), startBox(), h("details", { class: "box" }, h("summary", {}, "Make videos with your own Higgsfield"), h("div", { class: "stack" }, h("ol", { class: "steps2" },
+          claudeBox(), startBox(), h("details", { class: "box" }, h("summary", {}, "Make videos with your own Higgsfield"), h("div", { class: "stack" }, h("ol", { class: "steps2" },
             h("li", {}, "In Claude, add one more custom connector with this address, and sign in to your own Higgsfield account. It needs a paid Higgsfield plan.", h("div", { class: "row nowrap addr" }, h("code", {}, "https://mcp.higgsfield.ai/mcp"), btn([icon("copy"), "Copy"], copy("https://mcp.higgsfield.ai/mcp"), "small"))),
             h("li", {}, "Add our skills. Your Claude can do it for you:", h("div", { class: "row" }, h("a", { class: "btn small hot", href: "https://claude.ai/new?q=" + encodeURIComponent(SKILL_ASK), target: "_blank", rel: "noopener" }, "Open in my Claude"), btn([icon("copy"), "Copy"], copy(SKILL_ASK), "small")), h("p", { class: "sm muted" }, "Or download them and add each file in Claude under Customize, Skills: ", [["workhouse-videos", "how we work"], ["video-prompting", "video prompts"], ["reference-sheets", "character sheets"]].flatMap(([f, t], i) => [i ? ", " : "", h("a", { href: `/api/work/kit/${f}.zip`, download: "" }, t)]), ".")),
             h("li", {}, "Press \"I'll make this\" on a shot, then ask your Claude to make it.")), h("p", { class: "sm muted" }, "Your Claude reads our look guide from here, so your videos and everyone else's match. It uses your credits, and it should always tell you the cost first."))), h("div", { class: "box" }, h("h3", {}, "Trash and backups"), h("p", { class: "sm muted" }, "Files are on the Synology in GenvydClients/_Workhouse. Scripts, notes and comments are copied there every night."), h("div", { class: "row" }, btn([icon("trash"), "Open the trash"], guard(trashBox), "small"), h("a", { class: "btn small", href: "/api/work/export", download: "" }, icon("down"), "Download all writing"), btn("Load a starter pack", starter, "small")))))];
@@ -998,7 +1047,6 @@
   const topicOf = (d) => (d.data.topic || "").trim() || "Everything else";
   const guides = () => by("guide").sort((a, b) => (a.data.ord ?? 1e9) - (b.data.ord ?? 1e9) || a.created_at - b.created_at);
   const knowRow = (d) => { const n = comments(d.id).filter((c) => !c.done).length; return h("a", { href: "#guide-" + d.id }, icon("book"), h("span", { class: "grow" }, h("strong", {}, title(d)), d.data.sum && h("span", { class: "muted" }, d.data.sum), n ? h("span", { class: "sm muted" }, count(n, "comment")) : null), icon("next")); };
-  const knowBox = () => { const l = guides(); return l.length ? sect("Good to know", h("a", { href: "#know" }, l.length > 4 ? `See all ${l.length}` : "Open"), h("div", { class: "know small" }, l.slice(0, 4).map((d) => h("a", { href: "#guide-" + d.id }, icon("book"), h("span", { class: "grow" }, h("strong", {}, title(d))))))) : null; };
   /** Words with **bold** and [links](https://...). Everything becomes text nodes; only https links open. */
   function inline(t) {
     const out = [], re = /\*\*(.+?)\*\*|\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g; let at = 0, m;
@@ -1050,12 +1098,11 @@
     const body = {
       episodes() {
         if (!l.episodes.length) return [none("episode", "No episodes yet. Start one, or turn an idea into one.", "New episode", () => add("episode"))];
-        const view = VIEW.get("eps", "cards"), cards = (x) => h("div", { class: "cards" }, x.map((e) => epCard(e, all)));
-        return listTools(base + "eps", l.episodes, { tab: "episodes", find: "Search episodes", kinds: Object.entries(EKIND).map(([k, t]) => [k, t + "s"]), kind: ekind, sorts: ["changed", "name", "newest", "oldest", "liked", "talk", "stage", "date"], text: (e) => [title(e), e.data.pitch, scriptOf(e)].join(" "),
-          more: [["stage", "Stage", STAGES.filter((x) => l.episodes.some((e) => STAGES[stageNo(e)] === x)).map((x) => [x, x]), (e, v) => STAGES[stageNo(e)] === v], ["cut", "Video", [["yes", "Has a video"], ["vers", "Has versions"], ["no", "No video yet"]], (e, v) => { const x = videos(e); return v === "no" ? !x.length : v === "yes" ? !!x.length : x.some((f) => stackOf(f).list.length > 1); }], all && showFilter],
-          buttons: [seg("View", [["cards", "Cards"], ["board", "Board"]], view, (v) => VIEW.set("eps", v)), btn([icon("plus"), "New episode"], () => add("episode")), btn([icon("up"), "Upload"], () => upload(ctx()), "hot upbtn")],
+        const cards = (x) => h("div", { class: "cards" }, x.map((e) => epCard(e, all)));
+        return listTools(base + "eps", l.episodes, { tab: "episodes", find: "Search episodes", kinds: Object.entries(EKIND).map(([k, t]) => [k, t + "s"]), kind: ekind, sorts: ["changed", "name", "newest", "oldest", "liked", "talk", "date"], text: (e) => [title(e), e.data.pitch, scriptOf(e)].join(" "),
+          more: [["cut", "Video", [["yes", "Has a video"], ["vers", "Has versions"], ["no", "No video yet"]], (e, v) => { const x = videos(e); return v === "no" ? !x.length : v === "yes" ? !!x.length : x.some((f) => stackOf(f).list.length > 1); }], all && showFilter],
+          buttons: btn([icon("plus"), "New episode"], () => add("episode"), "hot"),
           show(list, at) {
-            if (view === "board") return h("div", { class: "board", "data-keep": "board" }, STAGES.map((st) => { const x = list.filter((e) => STAGES[stageNo(e)] === st); const c = h("section", { class: x.length ? "" : "bare", ondragover: (e) => { e.preventDefault(); c.classList.add("over"); }, ondragleave: () => c.classList.remove("over"), ondrop: (e) => { e.preventDefault(); const d = doc(e.dataTransfer.getData("text/plain")); if (d?.kind === "episode") setField(d, "stage", st); } }, h("h3", {}, st, x.length ? h("span", { class: "muted" }, String(x.length)) : null), x.map((e) => epCard(e, all, true))); return c; }));
             if (at.kind === "intro") { const v = newest(files((f) => inn(f) && fkind(f) === "intro")).filter((f) => !at.on || !picks.get(base + "eps").fav || list.some((e) => e.id === f.episode_id) || fans(f).has(S.me.email)).sort((a, b) => nat(title(a), title(b))); return [list.length && cards(list), v.length && sect("Intro videos", null, grid(v))]; }
             if (at.kind) return list.length && cards(list);
             // Everything: episodes first, then shorts, intros and what is finished, each under its own heading.
@@ -1078,7 +1125,9 @@
       about() { const note = h("span", { class: "saved" }, "Saves by itself"); return [h("div", { class: "two" }, h("div", { class: "stack" }, h("div", { class: "row end" }, h("h2", {}, "What this show is"), note), quiet(s, "about", note, { class: "quiet sheet", placeholder: "What is it, who is it for, what are the rules?", "aria-label": "About the show" }, true)), sect("Talk", null, talk(s.id)))]; },
     }[tab]();
     const note = h("span", { class: "saved" });
-    return [h("div", { class: "top" }, s ? h("div", { class: "row nowrap" }, h("span", { class: "badge" }, pic(doc(s.data.cover)) || blank(s.id, "shows")), h("div", { class: "grow" }, quiet(s, "title", note, { class: "quiet h1", "aria-label": "Show name" })), note, ibtn("more", "More", (e) => menu(e, [["shows", "About and talk", () => go(base + "/about")], ["file", "Change the cover", () => chooseFile("Pick a cover", async (id) => { await api("doc/" + s.id, { set: { cover: id } }); await sync(true); }, { ...kit, type: "concept" })], S.me.admin && ["trash", "Move show to trash", trashIt(s, () => go("home")), "bad"]]))) : h("h1", {}, "All shows"), tabs(base, list, tab)), body];
+    const names = { episodes: "Episodes", characters: "Cast", files: "Files", ideas: "One-line ideas", prompts: "Prompts" }, main = tab === "episodes" || tab === "characters";
+    const about = s && tab === "about" && h("div", { class: "row nowrap" }, h("span", { class: "badge" }, pic(doc(s.data.cover)) || blank(s.id, "shows")), h("div", { class: "grow" }, quiet(s, "title", note, { class: "quiet h1", "aria-label": "Show name" })), note, ibtn("more", "More", (e) => menu(e, [["file", "Change the cover", () => chooseFile("Pick a cover", async (id) => { await api("doc/" + s.id, { set: { cover: id } }); await sync(true); }, { ...kit, type: "concept" })], S.me.admin && ["trash", "Move show to trash", trashIt(s, () => { ls.set("show", ""); go("home"); }), "bad"]])));
+    return [h("div", { class: "top" }, !main && crumb(tab === "ideas" ? "pick" : "more", tab === "ideas" ? "Ideas" : "More"), about || h("div", { class: "row" }, h("h1", {}, names[tab]), s ? showTag(s.id) : h("span", { class: "muted" }, "All shows"))), body];
   }
 
   // ---- an episode -------------------------------------------------------------
@@ -1092,23 +1141,37 @@
     modal("Kind, show and release date", [field("Kind", kind), field("Show", show), field("Release date", auto(e, "date", h("input", { type: "date", value: e.data.date || "" }), note)), note]);
   }
   function episodePage(e, tab) {
-    const note = h("span", { class: "saved" }), list = shots(e.id), fs = files((f) => f.episode_id === e.id), finals = videos(e), kit = { episode_id: e.id, show_id: e.show_id || "" }, open = comments(e.id).filter((c) => !c.done).length, tasks = by("task").filter((t) => t.episode_id === e.id).sort((a, b) => Number(!!a.data.done) - Number(!!b.data.done));
-    const items = [finals.length && ["watch", "Watch"], ["script", "Script"], ["shots", "Storyboard", list.length], ["wire", "Wireframe"], ["files", "Files", fs.length], !isWide() && ["talk", "Talk", open + tasks.filter((t) => !t.data.done).length]].filter(Boolean);
-    if (!items.some((x) => x[0] === tab)) tab = finals.length && (e.data.stage === "Done" || !scriptOf(e)) ? "watch" : "script";
-    const side = () => [sect("Talk", null, talk(e.id)), sect("To-dos", null, h("div", {}, taskAdd(kit), tasks.map(taskRow)))];
-    const rail = () => { const v = VIEW.get("rail", "pics"); return [seg("Beside the board", [["pics", "Pictures"], ["talk", open ? `Talk ${open}` : "Talk"]], v, (x) => VIEW.set("rail", x)), v === "talk" ? side() : picTray(e, kit)]; };
-    const body = {
-      watch: () => [finals.map(playerFor), h("div", {}, btn([icon("plus"), "Add another video"], () => chooseFiles({ ...kit, type: ekind(e) === "intro" ? "intro" : "episode" })))],
-      script: () => scriptPage(e, note),
-      shots: () => storyboard(e, list, kit),
-      wire: () => wirePage(e, note),
-      files: () => [h("div", { class: "row end" }, h("p", { class: "muted" }, "Drawings, stills and clips for this episode."), h("div", { class: "row" }, btn([icon("draw"), "Draw"], () => sketch(kit)), btn([icon("up"), "Upload"], () => upload(kit), "hot"))), grid(fs, none("file", "Nothing here yet. You can drop files anywhere on this page."))],
-      talk: side,
-    }[tab]();
-    const at = stageNo(e);
-    return [h("div", { class: "top" }, crumb(showHash(e.show_id, "episodes"), doc(e.show_id) ? title(doc(e.show_id)) : "All shows"), h("div", { class: "row nowrap" }, h("div", { class: "grow" }, quiet(e, "title", note, { class: "quiet h1", "aria-label": "Episode title" })), note, ibtn("send", "Send this to someone", () => tell(doc(e.id) || e)), heart(e), ibtn("more", "More", (ev) => menu(ev, [["copy", "Copy it all for Claude", copy(() => brief(doc(e.id) || e))], ["file", "Change the cover", () => chooseFile("Pick a cover", async (id) => { await api("doc/" + e.id, { set: { cover: id } }); await sync(true); }, { ...kit, type: "concept" })], ["clock", e.data.date ? `Out ${dateText(e.data.date)}` : "Set the kind, show or release date", () => detailsBox(e)], ["trash", "Move to trash", trashIt(e, () => go(showHash(e.show_id, "episodes"))), "bad"]]))),
-      h("div", { class: "stages", role: "group", "aria-label": "Stage" }, STAGES.map((st, i) => h("button", { type: "button", class: i < at ? "past" : "", "aria-pressed": String(i === at), title: `Move to ${st}`, onclick: () => setField(e, "stage", st) }, st))), engineCard(e), tabs("episode-" + e.id, items, tab)),
-      tab === "shots" ? boardDrag(h("div", { class: isWide() ? "withside" : "" }, h("div", { class: "stack gap" }, body), isWide() && h("aside", { class: "rail", "data-ykeep": "rail" }, tab === "shots" ? rail() : side())), e) : h("div", { class: isWide() ? "withside" : "" }, h("div", { class: "stack gap" }, body), isWide() && h("aside", { class: "rail", "data-ykeep": "rail" }, tab === "shots" ? rail() : side()))];
+    const note = h("span", { class: "saved" }), list = shots(e.id), fs = files((f) => f.episode_id === e.id), finals = videos(e), kit = { episode_id: e.id, show_id: e.show_id || "" }, base = "episode-" + e.id, fin = e.data.stage === "Done";
+    const open = comments(e.id).filter((c) => !c.done).length, tasks = by("task").filter((t) => t.episode_id === e.id).sort((a, b) => Number(!!a.data.done) - Number(!!b.data.done));
+    const tools = [["script", "Script"], ["shots", "Storyboard", list.length], ["wire", "Rough cartoon"], ["files", "Files", fs.length]];
+    // The tools for changing things by hand each get a page of their own, one tap from the episode.
+    if (tools.some((x) => x[0] === tab)) {
+      const side = () => [sect("Notes", null, talk(e.id)), sect("To-dos", null, h("div", {}, taskAdd(kit), tasks.map(taskRow)))];
+      const rail = () => { const v = VIEW.get("rail", "pics"); return [seg("Beside the board", [["pics", "Pictures"], ["talk", open ? `Notes ${open}` : "Notes"]], v, (x) => VIEW.set("rail", x)), v === "talk" ? side() : picTray(e, kit)]; };
+      const body = {
+        script: () => scriptPage(e, note),
+        shots: () => storyboard(e, list, kit),
+        wire: () => wirePage(e, note),
+        files: () => [h("div", { class: "row end" }, h("p", { class: "muted" }, "Drawings, stills and clips for this episode."), h("div", { class: "row" }, btn([icon("draw"), "Draw"], () => sketch(kit)), btn([icon("up"), "Upload"], () => upload(kit), "hot"))), grid(fs, none("file", "Nothing here yet. You can drop files anywhere on this page."))],
+      }[tab]();
+      const top = h("div", { class: "top" }, h("div", { class: "row end" }, crumb(base, title(e)), note), tabs(base, tools, tab));
+      return [top, tab === "shots" ? boardDrag(h("div", { class: isWide() ? "withside" : "" }, h("div", { class: "stack gap" }, body), isWide() && h("aside", { class: "rail", "data-ykeep": "rail" }, rail())), e) : h("div", { class: "stack gap" }, body)];
+    }
+    const more = (ev) => menu(ev, [["send", "Send this to someone", () => tell(doc(e.id) || e)], ["up", "Add files", () => upload(kit)], ["copy", "Copy it all for Claude", copy(() => brief(doc(e.id) || e))],
+      ["file", "Change the cover", () => chooseFile("Pick a cover", async (id) => { await api("doc/" + e.id, { set: { cover: id } }); await sync(true); }, { ...kit, type: "concept" })],
+      ["clock", e.data.date ? `Out ${dateText(e.data.date)}` : "Set the kind, show or release date", () => detailsBox(e)], ["prompt", "Which tool makes the clips", () => toolBox(e)],
+      [fin ? "back" : "star", fin ? "Not finished after all" : "Mark it finished", () => setField(e, "stage", fin ? "Edit" : "Done")], ["trash", "Move to trash", trashIt(e, () => go(showHash(e.show_id, "episodes"))), "bad"]]);
+    const stage = finals.length ? finals.map(playerFor)
+      : e.data.wire ? [wirePage(e, note)[0], h("p", { class: "sm muted" }, "The rough cartoon. Stand-in drawings and computer voices, so judge the story and the timing.")]
+      : h("div", { class: "stack" }, h("h2", {}, "What happens"), quiet(e, "pitch", note, { class: "quiet sheet", placeholder: "Tell it like you'd tell a friend. A few lines is plenty.", "aria-label": "What happens in this episode" }, true));
+    const scenes = scenesOf(e.id).filter((s) => s.head).length, secs = list.reduce((n, s) => n + shotSecs(s), 0);
+    const row = (tabName, t, sub) => h("a", { class: "rowlink", href: `#${base}/${tabName}` }, h("strong", { class: "grow" }, t), h("span", { class: "muted" }, sub), icon("next"));
+    return [h("div", { class: "top" }, crumb(showHash(e.show_id, "episodes"), "Episodes"), h("div", { class: "row nowrap" }, h("div", { class: "grow" }, quiet(e, "title", note, { class: "quiet h1", "aria-label": "Episode title" })), note, ibtn("more", "More", more)), sixPills(e)),
+      h("div", { class: "epmain" }, h("div", { class: "stack stagebox" }, stage), panel(e)),
+      h("div", { class: "rows" }, row("script", "Script", scriptOf(e) ? (scenes ? count(scenes, "scene") : "Written") : "Not written yet"), row("shots", "Storyboard", list.length ? `${count(list.length, "shot")}, ${clock(secs)}` : "No shots yet"),
+        row("wire", "Rough cartoon", e.data.wire ? "Watch it or change the text behind it" : "Not made yet"), fs.length ? row("files", "Files", count(fs.length, "file")) : null),
+      h("section", { class: "stack epnotes" }, h("div", { class: "row end" }, h("h2", {}, "Notes"), others().length ? h("button", { type: "button", class: "link", onclick: () => tell(doc(e.id) || e) }, others().length > 1 ? "Send it to someone" : `Send it to ${others()[0].name}`) : null),
+        h("p", { class: "sm muted" }, "One place for notes and changes on this episode. Everyone sees it, and so does Claude."), talk(e.id, null, "What should change?"), h("div", { class: "todos" }, tasks.map(taskRow), taskAdd(kit)))];
   }
   /** Approve or ask for changes. One answer per person, on each version. */
   function verdict(f, player, then = () => {}) {
@@ -1628,41 +1691,35 @@
   }
 
   // ---- frame --------------------------------------------------------------
+  /** The show the menu points at: the one picked, else the one worked on last. */
+  const myShow = () => { const v = ls.get("show"); if (v === "all") return ""; if (doc(v)?.kind === "show") return v; return by("episode").filter((e) => e.data.stage !== "Done" && doc(e.show_id)).sort((a, b) => b.updated_at - a.updated_at)[0]?.show_id || by("show")[0]?.id || ""; };
   function head() {
-    const r = route(), d = doc(r.id), here = d?.kind === "show" ? d.id : d?.show_id, seen = Number(ls.get("chat") || 0), fresh = r.key === "chat" ? 0 : comments("chat").filter((c) => c.id > seen && c.email !== S.me.email).length, todo = by("task").filter((t) => !t.data.done && (!t.data.who || t.data.who === S.me.email)).length, notes = waiting().length, news = notes || (r.key === "home" ? 0 : S.log.filter((l) => l.id > Number(ls.get("news") || 0) && l.email !== S.me.email).length);
+    const r = route(), seen = Number(ls.get("chat") || 0), fresh = r.key === "chat" ? 0 : comments("chat").filter((c) => c.id > seen && c.email !== S.me.email).length, notes = waiting().length, s = doc(myShow()), base = s ? "show-" + s.id : "show-all";
     document.title = (notes ? `(${notes}) ` : "") + "The Workhouse";
-    const item = (hash, ic, t, on, n) => h("a", { href: "#" + hash, "aria-current": on ? "page" : null }, ic, h("span", {}, t), n ? h("b", {}, String(n)) : null);
-    const faces = () => S.members.filter((m) => m.last_seen).map((m) => { const on = S.now - m.last_seen < 45000, f = face(m.email, on ? "" : "away"); f.title = on ? `${m.name} is here` : `${m.name} was here ${ago(m.last_seen)}`; return f; });
-    document.body.classList.toggle("simple", simple());
-    if (simple()) {
-      const k = JSON.stringify(["simple", r.key, fresh, notes, S.members.map((m) => [m.email, m.name, S.now - m.last_seen < 45000])]); if (head.k === k) return; head.k = k;
-      const mineOn = r.key === "home" || !!TABS3[r.key];
-      $("#side").replaceChildren(); $("#tabs").replaceChildren();
-      $("#bar").replaceChildren(h("a", { class: "logo", href: "#home", "aria-label": "The Workhouse" }, h("img", { src: "/workhouse/icon.svg", alt: "", width: 34, height: 34 }), h("span", {}, "The Workhouse")), h("nav", { "aria-label": "Main" }, item("home", icon("episode"), "My episode", mineOn, notes), item("together", icon("chat"), "Together", ["together", "chat", "know", "guide", "pick"].includes(r.key), fresh)), h("button", { type: "button", class: "full", onclick: () => setView("full") }, "Full view"), h("a", { class: "here", href: "#people", "aria-label": "People and settings" }, faces()));
-      return;
-    }
-    const inShow = r.key === "shows" || r.key === "show" || r.key === "episode" || r.key === "character" || r.key === "file";
-    const k = JSON.stringify([r, here, fresh, todo, news, toPick().length, by("show").map((s) => [s.id, title(s), s.data.cover]), S.members.map((m) => [m.email, m.name, S.now - m.last_seen < 45000])]);
+    document.body.classList.add("one");
+    const on = r.key === "home" ? "home" : r.key === "pick" ? "pick" : r.key === "character" || (r.key === "show" && r.tab === "characters") ? "cast" : r.key === "episode" || r.key === "file" || (r.key === "show" && (!r.tab || r.tab === "episodes")) ? "eps" : "more";
+    const faces = () => S.members.filter((m) => m.last_seen).map((m) => { const here = S.now - m.last_seen < 45000, f = face(m.email, here ? "" : "away"); f.title = here ? `${m.name} is here` : `${m.name} was here ${ago(m.last_seen)}`; return f; });
+    const k = JSON.stringify([on, base, s && title(s), fresh, notes, toPick().length, by("show").map((x) => [x.id, title(x)]), S.members.map((m) => [m.email, m.name, S.now - m.last_seen < 45000])]);
     if (head.k === k) return; head.k = k;
-    $("#side").replaceChildren(h("a", { class: "logo", href: "#home" }, h("img", { src: "/workhouse/icon.svg", alt: "", width: 38, height: 38 }), "The Workhouse"),
-      h("button", { type: "button", class: "newbtn", onclick: () => upload(ctx()) }, icon("up"), "Upload"), h("button", { type: "button", class: "newbtn soft", onclick: addMenu }, icon("plus"), "Add something else"), h("button", { type: "button", class: "searchbtn", onclick: finder }, icon("search"), "Search", h("kbd", {}, "/")),
-      h("nav", { "aria-label": "Main" }, item("home", icon("home"), "Home", r.key === "home", news), item("chat", icon("chat"), "Chat", r.key === "chat", fresh), item("todo", icon("todo"), "To-dos", r.key === "todo", todo), item("pick", icon("idea"), "Pick episodes", r.key === "pick", toPick().length), item("know", icon("book"), "Good to know", r.key === "know" || r.key === "guide"),
-        h("p", {}, "Shows"), by("show").map((s) => item("show-" + s.id, h("span", { class: "chip" }, pic(doc(s.data.cover)) || blank(s.id, "shows")), title(s), here === s.id)), item("show-all/episodes", icon("shows"), "All shows", r.id === "all"), h("button", { type: "button", onclick: () => add("show") }, icon("plus"), h("span", {}, "New show"))),
-      h("button", { type: "button", class: "me", onclick: () => setView("simple") }, icon("star"), h("span", {}, "Simple view")), h("a", { class: "me", href: "#people", "aria-current": r.key === "people" ? "page" : null }, h("span", { class: "here" }, faces()), h("span", {}, "People and settings")));
-    $("#bar").replaceChildren(h("a", { class: "logo", href: "#home" }, h("img", { src: "/workhouse/icon.svg", alt: "", width: 34, height: 34 }), "The Workhouse"), ibtn("search", "Search", finder), h("a", { class: "here", href: "#people", "aria-label": "People and settings" }, faces()));
-    $("#tabs").replaceChildren(item("home", icon("home"), "Home", r.key === "home", news), item("shows", icon("shows"), "Shows", inShow), h("button", { type: "button", "aria-label": "Add", onclick: addMenu }, icon("plus")), item("chat", icon("chat"), "Chat", r.key === "chat", fresh), item("todo", icon("todo"), "To-dos", r.key === "todo", todo));
+    const item = (key, hash, ic, t, n) => h("a", { href: "#" + hash, "aria-current": on === key ? "page" : null }, icon(ic), h("span", {}, t), n ? h("b", {}, String(n)) : null);
+    const nav = () => [item("home", "home", "home", "Home", notes), item("pick", "pick", "idea", "Ideas", toPick().length), item("eps", base + "/episodes", "episode", "Episodes"), item("cast", base + "/characters", "character", "Cast"), item("more", "more", "more", "More", fresh)];
+    const pickShow = (id) => () => { ls.set("show", id); head.k = null; if (route().key === "home") draw(); else go("home"); };
+    const shows = by("show").length ? h("button", { type: "button", class: "showbtn", "aria-label": `Show: ${s ? title(s) : "All shows"}. Change it`, onclick: (ev) => menu(ev, [...by("show").map((x) => [h("span", { class: "chip" }, pic(doc(x.data.cover)) || blank(x.id, "shows")), title(x), pickShow(x.id)]), ["shows", "All shows", pickShow("all")], ["plus", "New show", () => add("show")]]) }, h("span", {}, s ? title(s) : "All shows"), icon("caret")) : null;
+    $("#side").replaceChildren();
+    $("#bar").replaceChildren(h("a", { class: "logo", href: "#home", "aria-label": "The Workhouse" }, h("img", { src: "/workhouse/icon.svg", alt: "", width: 34, height: 34 }), h("span", {}, "The Workhouse")), h("nav", { "aria-label": "Main" }, nav()), shows, ibtn("search", "Search", finder), h("a", { class: "here", href: "#people", "aria-label": "People and settings" }, faces()));
+    $("#tabs").replaceChildren(...nav());
   }
   let lastHash;
   function draw() { stackMap = null;
     if (!S.me) return;
     stale = false;
     const hash = location.hash.slice(1) || "home", r = route();
-    if (r.key !== "home") newsFrom = null;
     if (reading && hash !== lastHash) reading();
     if (lastHash && lastHash.split("/")[0] !== hash.split("/")[0]) undo.length = 0;
     let out;
-    if (simple()) out = simplePage(r);
-    else if (r.key === "file") { const f = doc(r.id); out = showPage(doc(f?.show_id), "files"); if (hash !== lastHash) setTimeout(() => openFile(r.id), 0); }
+    // The menu follows the show you are in.
+    { const d0 = doc(r.id), sid = d0?.kind === "show" ? d0.id : d0?.show_id; if (sid && doc(sid)?.kind === "show" && ls.get("show") !== "all") ls.set("show", sid); }
+    if (r.key === "file") { const f = doc(r.id); out = showPage(doc(f?.show_id), "files"); if (hash !== lastHash) setTimeout(() => openFile(r.id), 0); }
     else if (r.key === "show") out = r.id === "all" ? showPage(null, r.tab) : doc(r.id)?.kind === "show" ? showPage(doc(r.id), r.tab) : null;
     else if (r.id) { const d = doc(r.id); out = d?.kind === r.key ? { episode: episodePage, character: characterPage, guide: guidePage }[r.key]?.(d, r.tab) : null; }
     else out = (pages[r.key] || pages.home)();
