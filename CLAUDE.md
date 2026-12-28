@@ -460,7 +460,7 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   other and What's new are on More (`pages.more`). Lists fold their filters and sorting into "Filter and sort" (`listTools()`).
 - The episode page (`episodePage()`): the six steps as pills (`sixPills()`, `SIXP`; `data.stage` is only used for Done now), what to watch
   (the finished video, else the wireframe, else the pitch), `panel()` with the one button that moves it on, rows into the tools, and Notes
-  (the episode's comments and to-dos together). `okSheet()` and `limitSheet()` are the only places credits get approved. The first page names the test and its price (`canTest()`, "Test 3 shots first"), the counter counts test clips in a test, and the clips that are in show in the panel (`sofar()`, `madeClips()`). When what is left of the limit is less than the next clip costs (`nextCost()`), the panel says "The limit is used up" with one button, Raise the limit; `limitSheet()` sends the same `only` again with a new cap, so a test stays a test. After Stop, a test that was begun can be finished (`testOpen()`).
+  (the episode's comments and to-dos together). `okSheet()`, `limitSheet()` and `fixSheet()` are the only places credits get approved. The first page names the test and its price (`canTest()`, "Test 3 shots first"), the counter counts test clips in a test, and the clips that are in show in the panel (`sofar()`, `madeClips()`). When what is left of the limit is less than the next clip costs (`nextCost()`), the panel says "The limit is used up" with one button, Raise the limit; `limitSheet()` sends the same `only` again with a new cap, so a test stays a test. After Stop, a test that was begun can be finished (`testOpen()`).
 - Storyboard (`storyboard()`, route tab still `shots`): `boardDrag()` is pointer based so it works with a finger (hold,
   then move). Drag shots to reorder, pictures from the tray onto a frame (sets `file`) or between frames (new shot), shots
   into Set aside (`data.aside`, left out of `shots()`). `change()` keeps an Undo stack for the open episode. Order is
@@ -535,6 +535,16 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   One agent per job: every `next_step` job starts with "AGENT FOR THIS JOB" and a short brief (`ROLES`: script writer, storyboard artist, wireframe maker, set painter,
   clip maker, editor) to hand to a fresh agent, and the script, the place picture and every clip go to a separate checker (`CHECKER`) that did not make them.
   `nextStep()` also notes which agent has it on the person's open job (`touch()`), so the page can say "The script writer is on it".
+  Picture first: every shot gets a start picture before its clip (`FRAME_COST`, a take keyed `frame:<shot id>`, `start_take` with `frame: true`; the picture is the shot's
+  `file` until the clip replaces it). The picture maker and a checker get the look right where a mistake costs 2 credits, then the clip maker brings that picture to life.
+  `start_take` refuses a clip for a shot with no picture. What the checker threw out on other shots is passed along ("Learned on this episode").
+  Parts: `run.kind = "part"` with `only` is an OK for some of the shots (any number). The page picks them with a slider over the finished length (`okSheet()`, mode `part`:
+  everything not made yet up to a time). When they are in, `next_step` waits for a person.
+  Sections: the page splits an episode into blocks of about 30 seconds (60 on long ones, `sectionsOf()`), shown under the panel (`sectionsBox()`): watch (`watchPart()` plays
+  the clips in order), Looks good, Needs changes (`askPart()`). `POST doc/:id/part` {shots, v: yes / no / "", why, name} (`markShots()`) keeps the answer on each shot, server
+  only: `okFile` (the clip that was approved, so a new clip needs a new look), or `redoWhy` / `redoBy` / `redoAt`. A change is only written down: a shot with `redoWhy` is
+  covered only by an OK given after it was asked (`covered()`), so a remake always has its own yes with a price (`fixSheet()`, panel "CHANGES ASKED"). The cut is not held
+  back for approvals; when changed clips are newer than the cut, `next_step` asks for the cut again as a new version (`cutBehind()` on the page).
 - Start here (`src/start.ts`, migration 0024): a button runs the person's own Claude in the background. Each person saves one task in their Claude account
   with an API trigger and puts its Fire URL and token in People and settings (`startBox()`). `POST start/go` writes the request to `work_jobs`, then calls that URL;
   the task reads it back with the connector's `next_request` and says how it goes with `report` (`jobBar()` shows it). The token is AES-GCM encrypted with a key made

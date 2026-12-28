@@ -808,7 +808,7 @@
   const round = (n) => Math.round(n * 100) / 100;
   function engineAt(e) {
     const l = shots(e.id), r = e.data.run, on = r && r.on && !r.stale;
-    return videos(e).length ? 6 : !scriptOf(e) ? 0 : !l.length ? 1 : !e.data.wire ? 2 : !on ? 3 : l.some((s) => !isClip(s)) ? 4 : 5;
+    return videos(e).length && !l.some(redo) && !cutBehind(e) ? 6 : !scriptOf(e) ? 0 : !l.length ? 1 : !e.data.wire ? 2 : !on ? 3 : l.some((s) => !isDone(s)) ? 4 : 5;
   }
   const engineAsk = (e) => `Run the engine on my episode "${title(e)}" (id ${e.id}). Call next_step, do what it says, and keep going until it says it is waiting for a person.`;
   const placesLeft = (e) => [...new Set(shots(e.id).map((s) => s.data.place || "the main place"))].filter((p) => !by("file").some((f) => f.episode_id === e.id && f.data.place === p));
@@ -817,19 +817,41 @@
   const shotSecs = (s) => Math.max(4, Number(s.data.secs) || 4);
   const rateOf = (e) => (Number(e.data.rate) > 0 ? Number(e.data.rate) : 1);
   const usedOn = (e) => round(takesFor(e.id).reduce((n, x) => n + x.credits, 0));
-  /** What some shots cost with no retakes, counting the pictures of their places that are still missing. */
-  const costOf = (e, l) => { const left = placesLeft(e), pics = [...new Set(l.map((s) => s.data.place || "the main place"))].filter((p) => left.includes(p)).length; return round(l.reduce((n, s) => n + shotSecs(s), 0) * rateOf(e) + pics * 2); };
-  /** A test is an OK for a few shots only, so the look can be judged before the whole episode is paid for. */
+  /** Every shot gets a start picture first (about 2 credits), and its clip is made from exactly that picture. */
+  const FRAME = 2;
+  const redo = (s) => !!s.data.redoWhy;
+  const hasPic = (s) => { const f = doc(s.data.file); return !!f && isImg(f); };
+  /** Done: the clip is in and nobody asked to change it. Approved: a person said the clip that is there now looks good. */
+  const isDone = (s) => isClip(s) && !redo(s), isOk = (s) => isDone(s) && s.data.okFile === s.data.file;
+  /** What some shots cost with no retakes: a start picture and a clip each, and the pictures of their places that are still missing. */
+  const shotCost = (e, s) => round(shotSecs(s) * rateOf(e) + (hasPic(s) ? 0 : FRAME));
+  const costOf = (e, l) => { const left = placesLeft(e), pics = [...new Set(l.map((s) => s.data.place || "the main place"))].filter((p) => left.includes(p)).length; return round(l.reduce((n, s) => n + shotCost(e, s), 0) + pics * 2); };
+  /** An OK is for a few test shots, for a part of the episode, or for all of it. */
   const testIds = (e) => (Array.isArray(e.data.run?.only) ? e.data.run.only.filter((id) => shots(e.id).some((s) => s.id === id)) : []);
-  const testDone = (e) => { const r = e.data.run, l = testIds(e); return !!r && r.on && !r.stale && l.length > 0 && l.every((id) => isClip(doc(id))) && shots(e.id).some((s) => !isClip(s)); };
+  const runKind = (e) => (testIds(e).length ? (e.data.run.kind === "part" ? "part" : "test") : "all");
+  const testDone = (e) => { const r = e.data.run, l = testIds(e); return !!r && r.on && !r.stale && l.length > 0 && l.every((id) => isDone(doc(id))) && shots(e.id).some((s) => !isDone(s)); };
   /** The test shots that still have no clip, and whether a test can still be offered: nothing is made yet, or a test was begun and is not finished. */
-  const testOpen = (e) => testIds(e).filter((id) => !isClip(doc(id)));
-  const canTest = (e) => { const all = shots(e.id); return all.filter((s) => !isClip(s)).length > 3 && (!all.some(isClip) || testOpen(e).length > 0); };
-  /** The shots an OK covers (the test shots in a test, else all of them): the ones still to make, what the cheapest costs, and the clips that are in. */
-  const okShots = (e) => { const t = testIds(e), all = shots(e.id); return t.length ? all.filter((s) => t.includes(s.id)) : all; };
-  const openShots = (e) => okShots(e).filter((s) => !isClip(s));
-  const nextCost = (e) => { const l = openShots(e); return l.length ? round(Math.min(...l.map(shotSecs)) * rateOf(e)) : 0; };
+  const testOpen = (e) => (runKind(e) === "test" ? testIds(e).filter((id) => !isDone(doc(id))) : []);
+  const canTest = (e) => { const all = shots(e.id); return all.filter((s) => !isDone(s)).length > 3 && (!all.some(isClip) || testOpen(e).length > 0); };
+  /** A change someone asked for is only covered by an OK given after they asked, so a remake always gets its own yes. */
+  const okFor = (e, s) => { const r = e.data.run; return !!r && r.on && !r.stale && (!redo(s) || r.at >= (Number(s.data.redoAt) || 0)) && (runKind(e) === "all" || r.only.includes(s.id)); };
+  const fixWait = (e) => shots(e.id).filter((s) => redo(s) && !okFor(e, s));
+  /** The shots the OK covers: the ones still to make, what the next paid step costs, and the clips that are in. */
+  const okShots = (e) => shots(e.id).filter((s) => okFor(e, s));
+  const openShots = (e) => okShots(e).filter((s) => !isDone(s));
+  const nextCost = (e) => { const l = openShots(e); return l.length ? Math.min(...l.map((s) => shotCost(e, s))) : 0; };
   const madeClips = (e) => okShots(e).filter(isClip).map((s) => doc(s.data.file)).filter(Boolean);
+  /** The cut is behind when clips newer than it are all in: a change was made after it was joined. */
+  const cutBehind = (e) => { const v = videos(e), l = shots(e.id); if (!v.length || !l.length || !l.every(isDone)) return false; const last = Math.max(...v.map((f) => f.created_at)); return l.some((x) => doc(x.data.file).created_at > last); };
+  /** Sections for watching and approving: blocks of about half a minute (a minute on long episodes), cut where a shot ends. */
+  function sectionsOf(e) {
+    const l = shots(e.id), total = l.reduce((n, x) => n + shotSecs(x), 0), B = total > 240 ? 60 : 30; let out = [], t = 0;
+    for (const x of l) { const i = Math.floor(t / B); (out[i] ||= { from: t, to: t, shots: [] }).shots.push(x); t += shotSecs(x); out[i].to = t; }
+    out = out.filter(Boolean);
+    if (out.length > 1 && out[out.length - 1].to - out[out.length - 1].from < B / 3) { const tail = out.pop(), prev = out[out.length - 1]; prev.shots.push(...tail.shots); prev.to = tail.to; }
+    return out.map((x, i) => ({ ...x, n: i + 1, name: `${clock(x.from)} to ${clock(x.to)}` }));
+  }
+  const secState = (x) => (x.shots.some(redo) ? "redo" : x.shots.every(isDone) ? (x.shots.every(isOk) ? "ok" : "ready") : x.shots.some((y) => isClip(y) || hasPic(y)) ? "making" : "none");
   const jobOn = (e) => (S.jobs || []).find((j) => j.about === e.id && openJob(j.email)?.id === j.id);
   /** Three shots that say the most about the look: the one who talks most up close, two together, and one more face. */
   function testPicks(e) {
@@ -851,9 +873,10 @@
     if (e.data.stage === "Done") return "Finished";
     const at = engineAt(e), l = shots(e.id), r = e.data.run;
     if (jobOn(e)) return "Claude is working on it";
+    if (fixWait(e).length) return "Changes are waiting for an OK";
     if (at === 6) return "The cut is in";
     if (at === 3) return r?.stale ? "The plan changed. It needs an OK again" : "Step 4 of 6. Waiting for an OK";
-    if (at === 4) return testDone(e) ? "The test clips are in" : testIds(e).length ? `Test: ${testIds(e).length - testOpen(e).length} of ${count(testIds(e).length, "clip")} made` : `Step 5 of 6. ${l.filter(isClip).length} of ${l.length} clips made`;
+    if (at === 4) return testDone(e) ? (runKind(e) === "test" ? "The test clips are in" : "A part is in. Watch it") : testIds(e).length ? `${runKind(e) === "test" ? "Test" : "This part"}: ${testIds(e).filter((id) => isDone(doc(id))).length} of ${count(testIds(e).length, "clip")} made` : `Step 5 of 6. ${l.filter(isClip).length} of ${l.length} clips made`;
     return ["Step 1 of 6. Needs a script", "Step 2 of 6. Needs a storyboard", "Step 3 of 6. Needs a rough cartoon", "", "", "Step 6 of 6. Ready to put together"][at];
   }
   /** One press starts the person's own Claude on a job. Until that is set up, it opens their Claude with the request typed in. */
@@ -871,23 +894,28 @@
   }
   /** The one place credits get approved: a few test shots first or the whole episode, always with a limit. */
   function okSheet(e, rest) {
-    const all = shots(e.id), left = all.filter((s) => !isClip(s)), used = usedOn(e), going = testOpen(e).length > 0, okTest = !rest && canTest(e);
-    let mode = okTest ? "test" : "all", picks = okTest ? (going ? testIds(e) : testPicks(e)) : [], choosing = false, typed = null;
-    const body = h("div", { class: "stack oksheet" }), tl = () => all.filter((s) => picks.includes(s.id) && !isClip(s)), mine = () => (mode === "test" ? tl() : left);
+    const all = shots(e.id), left = all.filter((s) => !isDone(s)), used = usedOn(e), going = testOpen(e).length > 0, okTest = !rest && canTest(e);
+    // A part is everything not made yet up to a point in time. The slider picks the point, shot by shot.
+    const ends = []; { let t = 0; for (const s of all) { t += shotSecs(s); ends.push(t); } }
+    const total = ends[ends.length - 1] || 0, first = Math.max(0, all.findIndex((s) => !isDone(s))), canPart = left.length > 1, upto = (k) => all.slice(0, k).filter((s) => !isDone(s));
+    const far0 = () => { const goal = (first > 0 ? ends[first - 1] : 0) + Math.min(120, Math.max(15, total / 3)); let k = first + 1; while (k < all.length && ends[k - 1] < goal - 0.01) k++; return k; };
+    let mode = okTest ? "test" : canPart ? "part" : "all", picks = okTest ? (going ? testIds(e) : testPicks(e)) : [], far = far0(), choosing = false, typed = null;
+    const body = h("div", { class: "stack oksheet" }), tl = () => all.filter((s) => picks.includes(s.id) && !isDone(s)), mine = () => (mode === "test" ? tl() : mode === "part" ? upto(far) : left);
     const guess = () => Math.max(1, mode === "test" ? Math.ceil((costOf(e, mine()) * 1.15) / 5) * 5 : Math.ceil(costOf(e, mine()) * 1.3)) + Math.ceil(used);
     const say = (l) => { const x = l.map((s) => all.indexOf(s) + 1); return x.length > 1 ? `Shots ${x.slice(0, -1).join(", ")} and ${x[x.length - 1]}` : x.length ? `Shot ${x[0]}` : "No shots picked"; };
+    const partLine = () => { const m = upto(far); return `${count(m.length, "shot")}, ${clock(m.reduce((n, s) => n + shotSecs(s), 0))} of video. About ${costOf(e, m)} credits if every shot works first time.`; };
     const paint = () => {
       const dl = d && $(".dlg", d), y = [d?.scrollTop, dl?.scrollTop, $(".picklist", body)?.scrollTop];
-      const label = () => `${mode === "test" ? (going ? "Finish the test" : "Start the test") : rest || used ? "Make the rest" : "Start the episode"}, up to ${typed ?? guess()} credits`;
+      const label = () => `${mode === "test" ? (going ? "Finish the test" : "Start the test") : mode === "part" && upto(far).length < left.length ? (first > 0 || used ? "Make this part" : "Start this part") : rest || used ? "Make the rest" : "Start the episode"}, up to ${typed ?? guess()} credits`;
       const choice = (k, head, sub) => h("button", { type: "button", class: "choice", "aria-pressed": String(mode === k), onclick: () => { mode = k; typed = null; choosing = false; paint(); } }, h("strong", {}, head), h("span", { class: "sm muted" }, sub));
       const num = h("input", { type: "number", min: "1", max: "20000", step: "1", inputmode: "numeric", "aria-label": "The most credits it may use", value: String(typed ?? guess()), oninput: () => { typed = Math.max(0, Math.floor(Number(num.value)) || 0); go1.textContent = label(); } });
       const bump = (n) => () => { typed = Math.min(20000, Math.max(Math.ceil(used) + 1, (typed ?? guess()) + n)); paint(); };
       const go1 = h("button", { type: "button", class: "btn hot big", onclick: guard(async () => {
-        const cap = typed ?? guess();
-        if (mode === "test" && !mine().length) return toast("Pick at least one shot for the test.");
+        const cap = typed ?? guess(), m = mine();
+        if (!m.length) return toast(mode === "test" ? "Pick at least one shot for the test." : "There is nothing left to make.");
         if (!(cap > used)) return toast(`The limit has to be more than the ${used} already used.`);
         go1.disabled = true;
-        try { await flush(); await api(`doc/${e.id}/run`, { v: "go", cap, ...(mode === "test" ? { only: picks } : {}) }); } finally { go1.disabled = false; }
+        try { await flush(); await api(`doc/${e.id}/run`, { v: "go", cap, ...(mode === "test" ? { only: picks } : mode === "part" && m.length < left.length ? { only: m.map((s) => s.id), kind: "part" } : {}) }); } finally { go1.disabled = false; }
         drafts.delete("test" + e.id); d.close(); await sync(true);
         if (S.start && !openJob()) await startHere("Use my Workhouse connector. " + engineAsk(e) + ` I approved up to ${cap} credits.`, e.id); else toast(S.start ? "Approved. Your Claude starts it when it is free." : "Approved. Now start your Claude on it.");
       }) }, label());
@@ -895,26 +923,58 @@
         if (ev.target.checked && picks.length >= 6) { ev.target.checked = false; return toast("Six shots is the most for a test."); }
         picks = ev.target.checked ? [...picks, s.id] : picks.filter((x) => x !== s.id); drafts.set("test" + e.id, picks); typed = null; paint();
       } }), h("span", {}, `${all.indexOf(s) + 1}. ${s.data.what || "Shot"} (${shotSecs(s)}s)`))));
-      const secs = left.reduce((n, s) => n + shotSecs(s), 0), whole = `${left.length === all.length ? "All " : "The other "}${count(left.length, "shot")}, ${clock(secs)}. About ${costOf(e, left)} credits if every shot works first time.`;
+      // How far: a time on the finished video. Dragging only changes the numbers, so it stays smooth.
+      const read = h("b", { class: "far" }, `${clock(ends[far - 1])} of ${clock(total)}`), sub = h("p", { class: "sm" }, partLine());
+      const slider = h("input", { type: "range", min: String(first + 1), max: String(all.length), step: "1", value: String(far), "aria-label": "How far into the episode to make", "aria-valuetext": `${clock(ends[far - 1])} of ${clock(total)}`, oninput: () => { far = Number(slider.value); typed = null; read.textContent = `${clock(ends[far - 1])} of ${clock(total)}`; slider.setAttribute("aria-valuetext", read.textContent); sub.textContent = partLine(); num.value = String(guess()); go1.textContent = label(); } });
+      const howfar = h("div", { class: "howfar" }, h("div", { class: "row end" }, h("strong", {}, "Make it up to"), read), slider, h("div", { class: "row end sm muted" }, h("span", {}, first > 0 ? `Made up to ${clock(ends[first - 1])}` : "0:00, the start"), h("span", {}, `${clock(total)}, the end`)), sub);
+      const secs = left.reduce((n, s) => n + shotSecs(s), 0), whole = `${left.length === all.length ? "All " : "The other "}${count(left.length, "shot")}, ${clock(secs)}. About ${costOf(e, left)} credits if every shot works first time.`, fx = mine().filter(redo).length;
       body.replaceChildren(...[
-        okTest ? h("div", { class: "stack", role: "group", "aria-label": "How much to make" }, going ? choice("test", "Finish the test", `${say(tl())} still to make. About ${costOf(e, tl())} credits if each works first time.`) : choice("test", `Test ${count(tl().length, "shot")} first`, `${say(tl())}. About ${costOf(e, tl())} credits. See the real look before paying for the rest.`), choice("all", going || used ? "Make all the rest" : "Make the whole episode", whole)) : h("p", {}, whole + (used ? ` ${used} used so far.` : "")),
+        okTest || canPart ? h("div", { class: "stack", role: "group", "aria-label": "How much to make" },
+          okTest && (going ? choice("test", "Finish the test", `${say(tl())} still to make. About ${costOf(e, tl())} credits if each works first time.`) : choice("test", `Test ${count(tl().length, "shot")} first`, `${say(tl())}. About ${costOf(e, tl())} credits. See the real look before paying for the rest.`)),
+          canPart && choice("part", first > 0 ? "Make the next part" : "Start with the first part", "Pick how far into the episode with the slider. Watch that part, then decide on the rest."),
+          choice("all", going || used ? "Make all the rest" : "Make the whole episode", whole)) : h("p", {}, whole + (used ? ` ${used} used so far.` : "")),
         mode === "test" && (choosing ? list : h("div", {}, h("button", { type: "button", class: "link", onclick: () => { choosing = true; paint(); } }, "Change the shots"))),
-        h("div", { class: "limit" }, h("div", { class: "grow" }, h("strong", {}, "The most it may spend"), h("p", { class: "sm muted" }, used ? `Retakes count too, and so do the ${used} already used.` : "Retakes and place pictures count too.")), h("div", { class: "row nowrap" }, btn("\u2212", bump(-5), "sq", { "aria-label": "Lower the limit" }), num, btn("+", bump(5), "sq", { "aria-label": "Raise the limit" }))),
-        go1, h("p", { class: "sm muted" }, "Claude stops at the limit and you can stop it sooner. Three bad tries at one shot and it asks you."),
+        mode === "part" && howfar,
+        h("div", { class: "limit" }, h("div", { class: "grow" }, h("strong", {}, "The most it may spend"), h("p", { class: "sm muted" }, (used ? `Retakes count too, and so do the ${used} already used.` : "Retakes, start pictures and place pictures count too.") + (fx ? ` This includes the ${count(fx, "shot")} you asked to change.` : ""))), h("div", { class: "row nowrap" }, btn("\u2212", bump(-5), "sq", { "aria-label": "Lower the limit" }), num, btn("+", bump(5), "sq", { "aria-label": "Raise the limit" }))),
+        go1, h("p", { class: "sm muted" }, "Claude stops at the limit and you can stop it sooner. Each shot gets a start picture first, and three bad tries at one shot and it asks you."),
       ].filter(Boolean));
       if (d) { d.scrollTop = y[0] || 0; if (dl) dl.scrollTop = y[1] || 0; } if ($(".picklist", body)) $(".picklist", body).scrollTop = y[2] || 0;
     };
     let d = null; paint();
     d = modal(`OK to make "${title(e)}"?`, body, { light: true });
   }
+  /** The OK for changes someone asked for. A remake costs credits, so it never starts without this. */
+  function fixSheet(e) {
+    const r = e.data.run, all = shots(e.id), fix = fixWait(e), used = usedOn(e), live = !!r && r.on && !r.stale, keep = live ? openShots(e) : [], cover = all.filter((s) => fix.includes(s) || keep.includes(s)), whole = live && runKind(e) === "all", least = Math.floor(used) + 1;
+    let cap = Math.max(live ? r.cap : 0, Math.ceil(used + costOf(e, cover) * 1.3)), d = null;
+    const body = h("div", { class: "stack oksheet" }), label = () => `Make the changes, up to ${cap} credits`;
+    const paint = () => {
+      const num = h("input", { type: "number", min: String(least), max: "20000", step: "1", inputmode: "numeric", "aria-label": "The most credits it may use", value: String(cap), oninput: () => { cap = Math.max(0, Math.floor(Number(num.value)) || 0); go1.textContent = label(); } });
+      const bump = (n) => () => { cap = Math.min(20000, Math.max(least, cap + n)); paint(); };
+      const go1 = h("button", { type: "button", class: "btn hot big", onclick: guard(async () => {
+        if (!(cap > used)) return toast(`The limit has to be more than the ${used} already used.`);
+        go1.disabled = true;
+        try { await flush(); await api(`doc/${e.id}/run`, { v: "go", cap, ...(whole ? {} : { only: cover.map((s) => s.id), kind: "part" }) }); } finally { go1.disabled = false; }
+        d.close(); await sync(true);
+        if (S.start && !openJob()) await startHere("Use my Workhouse connector. " + engineAsk(e) + ` I approved up to ${cap} credits.`, e.id); else toast(S.start ? "Approved. Your Claude starts it when it is free." : "Approved. Now start your Claude on it.");
+      }) }, label());
+      body.replaceChildren(
+        h("p", {}, `${count(fix.length, "shot")} to make again. About ${costOf(e, fix)} credits if each works first time: a new start picture and a new clip for each.` + (keep.length ? ` The ${count(keep.length, "shot")} already approved and not made yet ${keep.length === 1 ? "stays" : "stay"} approved.` : "")),
+        h("ul", { class: "sm fixes" }, fix.slice(0, 8).map((s) => h("li", {}, h("b", {}, `Shot ${all.indexOf(s) + 1}: `), s.data.redoWhy))),
+        h("div", { class: "limit" }, h("div", { class: "grow" }, h("strong", {}, "The most it may spend"), h("p", { class: "sm muted" }, used ? `Retakes count too, and so do the ${used} already used.` : "Retakes count too.")), h("div", { class: "row nowrap" }, btn("\u2212", bump(-5), "sq", { "aria-label": "Lower the limit" }), num, btn("+", bump(5), "sq", { "aria-label": "Raise the limit" }))),
+        go1, h("p", { class: "sm muted" }, "The clips that are there now stay until the new ones are in."));
+    };
+    paint();
+    d = modal(`OK the changes to "${title(e)}"?`, body, { light: true });
+  }
   /** Change the limit of an OK that is already given, without stopping it. The same shots stay approved. */
   function limitSheet(e) {
-    const r = e.data.run, t = testIds(e), open = openShots(e), used = usedOn(e), cost = costOf(e, open), nc = nextCost(e), least = Math.floor(used) + 1;
+    const r = e.data.run, t = testIds(e), kind = runKind(e), open = openShots(e), used = usedOn(e), cost = costOf(e, open), nc = nextCost(e), per = open.length ? Math.min(...open.map((s) => shotCost(e, s))) : 0, least = Math.floor(used) + 1;
     let cap = Math.max(r.cap, Math.ceil(used + cost * 1.5)), d = null;
     const body = h("div", { class: "stack oksheet" });
     const canGo = () => open.length > 0 && cap - used >= nc && !!S.start && !openJob();
     const label = () => (cap > r.cap ? `Raise the limit to ${cap}` : cap < r.cap ? `Lower the limit to ${cap}` : `Keep the limit at ${cap}`) + (canGo() ? " and keep going" : "");
-    const room = () => (cap > used ? `${round(cap - used)} left to spend at this limit.${nc ? ` Room for ${count(Math.floor((cap - used) / nc), "clip")}, retakes included.` : ""}` : `The limit has to be more than the ${used} already used.`);
+    const room = () => (cap > used ? `${round(cap - used)} left to spend at this limit.${per ? ` Room for ${count(Math.floor((cap - used) / per), "shot")}, retakes included.` : ""}` : `The limit has to be more than the ${used} already used.`);
     const paint = () => {
       const note = h("p", { class: "sm muted" }, room());
       const num = h("input", { type: "number", min: String(least), max: "20000", step: "1", inputmode: "numeric", "aria-label": "The most credits it may use", value: String(cap), oninput: () => { cap = Math.max(0, Math.floor(Number(num.value)) || 0); go1.textContent = label(); note.textContent = room(); } });
@@ -922,12 +982,12 @@
       const go1 = h("button", { type: "button", class: "btn hot big", onclick: guard(async () => {
         if (!(cap > used)) return toast(`The limit has to be more than the ${used} already used.`);
         const go = canGo(); go1.disabled = true;
-        try { await flush(); await api(`doc/${e.id}/run`, { v: "go", cap, ...(t.length ? { only: t } : {}) }); } finally { go1.disabled = false; }
+        try { await flush(); await api(`doc/${e.id}/run`, { v: "go", cap, ...(t.length ? { only: t, ...(kind === "part" ? { kind: "part" } : {}) } : {}) }); } finally { go1.disabled = false; }
         d.close(); await sync(true);
         if (go) await startHere("Use my Workhouse connector. " + engineAsk(e) + ` I approved up to ${cap} credits.`, e.id); else toast(`The limit is now ${cap} credits.`);
       }) }, label());
       body.replaceChildren(
-        h("p", {}, `${used} of ${r.cap} credits are used. ` + (open.length ? `${count(open.length, t.length ? "test shot" : "shot")} still to make, about ${cost} credits if each works first time.` : "Every clip is made.")),
+        h("p", {}, `${used} of ${r.cap} credits are used. ` + (open.length ? `${count(open.length, kind === "test" ? "test shot" : "shot")} still to make${kind === "part" ? " in this part" : ""}, about ${cost} credits if each works first time.` : "Every clip is made.")),
         h("div", { class: "limit" }, h("div", { class: "grow" }, h("strong", {}, "The most it may spend"), note), h("div", { class: "row nowrap" }, btn("\u2212", bump(-5), "sq", { "aria-label": "Lower the limit" }), num, btn("+", bump(5), "sq", { "aria-label": "Raise the limit" }))),
         go1, h("p", { class: "sm muted" }, "The same shots stay approved, and Claude still stops at the limit."));
     };
@@ -936,30 +996,74 @@
   }
   /** What is next on an episode, with the one button that moves it on. */
   function panel(e) {
-    const at = engineAt(e), l = shots(e.id), r = e.data.run, used = usedOn(e), made = l.filter(isClip).length, job = jobOn(e), mine = r?.by === S.me.email, tests = testIds(e);
+    const at = engineAt(e), l = shots(e.id), r = e.data.run, used = usedOn(e), made = l.filter(isDone).length, job = jobOn(e), mine = r?.by === S.me.email, only = testIds(e), kind = runKind(e), fix = fixWait(e), inn = only.filter((id) => isDone(doc(id))).length;
     const box = (t, ok, ...kids) => h("section", { class: "panel", "aria-label": "What is next" }, h("p", { class: "eyebrow" + (ok ? " ok" : "") }, t), kids);
     const stat = (n, t) => h("div", {}, h("b", {}, String(n)), h("span", {}, t));
-    const meter = () => r && h("div", { class: "stack meter" }, h("div", { class: "bar", role: "img", "aria-label": `${used} of ${r.cap} credits used` }, h("i", { css: { width: Math.min(100, (used / r.cap) * 100) + "%" } })), h("div", { class: "row end sm" }, h("span", {}, tests.length ? `${tests.length - testOpen(e).length} of ${count(tests.length, "test clip")} made` : `${made} of ${l.length} clips made`), h("span", {}, `${used} of ${r.cap} credits used`)));
-    /** The real clips that are in, right on the episode, so nobody has to go looking for them. */
-    const sofar = () => { const c = madeClips(e); if (!c.length) return null; const show = tests.length ? c : [...c].sort((a, b) => a.created_at - b.created_at).slice(-3); return h("div", { class: "stack sofar" }, h("strong", { class: "sm" }, tests.length ? (c.length === 1 ? "The test clip so far" : "The test clips so far") : "The newest clips"), grid(show, null, true), c.length > show.length && h("a", { class: "sm", href: `#episode-${e.id}/shots` }, `See all ${c.length} in the storyboard`)); };
+    const meter = () => r && h("div", { class: "stack meter" }, h("div", { class: "bar", role: "img", "aria-label": `${used} of ${r.cap} credits used` }, h("i", { css: { width: Math.min(100, (used / r.cap) * 100) + "%" } })), h("div", { class: "row end sm" }, h("span", {}, kind === "test" ? `${inn} of ${count(only.length, "test clip")} made` : kind === "part" ? `${inn} of ${only.length} clips made in this part` : `${made} of ${l.length} clips made`), h("span", {}, `${used} of ${r.cap} credits used`)));
+    /** The test clips that are in, right on the episode, so nobody has to go looking for them. Parts are watched in Sections. */
+    const sofar = () => { const c = kind === "test" ? madeClips(e) : []; return c.length ? h("div", { class: "stack sofar" }, h("strong", { class: "sm" }, c.length === 1 ? "The test clip so far" : "The test clips so far"), grid(c, null, true)) : null; };
     const away = () => !S.start && h("p", { class: "sm muted" }, "This opens your Claude in a new tab. ", h("a", { href: "#people" }, "Set it up to start from here."));
     const changes = () => btn("Ask for changes", toNotes, "wide");
+    const toSecs = () => btn("Watch it in Sections", () => $(".parts")?.scrollIntoView({ block: "start", behavior: "smooth" }), "wide");
     const stop = () => btn("Stop the clips", guard(async () => { await api(`doc/${e.id}/run`, { v: "stop" }); await sync(true); }), "wide");
     if (e.data.stage === "Done") return box("FINISHED", 1, h("p", { class: "lead" }, "This one is done."));
     if (job) return box("CLAUDE IS ON IT", 1, h("p", { class: "lead" }, job.said || "Working on it"), at >= 4 && meter(), at === 4 && sofar(), h("p", { class: "sm muted" }, "You can close this. Home will say when there is something to look at."), at === 4 && mine && stop());
+    if (fix.length) return box("CHANGES ASKED", 0, h("p", { class: "lead" }, `${count(fix.length, "shot")} to make again, about ${costOf(e, fix)} credits. Nothing is made until you say OK.`),
+      h("ul", { class: "sm fixes" }, fix.slice(0, 4).map((s) => h("li", {}, h("b", {}, `Shot ${l.indexOf(s) + 1}: `), s.data.redoWhy))), r && meter(),
+      btn("OK the changes", () => fixSheet(e), "hot big"), btn("Take the changes back", guard(async () => { await api(`doc/${e.id}/part`, { shots: fix.map((s) => s.id), v: "" }); await sync(true); }), "wide"));
     if (at < 3) return box(`STEP ${at + 1} OF 6`, 0, h("p", { class: "lead" }, ["Claude can write the script from the pitch.", "The script is in. Claude can split it into shots.", "The shots are in. Claude can make the rough cartoon."][at]), startBtn(["Write the script", "Make the storyboard", "Make the rough cartoon"][at], engineAsk(e), e.id), away(), at === 0 && h("a", { class: "btn wide", href: `#episode-${e.id}/script` }, "I'll write it myself"));
-    if (at === 3) { const left = l.filter((x) => !isClip(x)), test = canTest(e), going = testOpen(e).length > 0, ids = test ? (going ? testOpen(e) : testPicks(e)) : [], ts = l.filter((x) => ids.includes(x.id)), n = ts.length;
+    if (at === 3) { const left = l.filter((x) => !isDone(x)), test = canTest(e), going = testOpen(e).length > 0, ids = test ? (going ? testOpen(e) : testPicks(e)) : [], ts = l.filter((x) => ids.includes(x.id)), n = ts.length;
       return box("WAITING FOR YOUR OK", 0, h("p", { class: "lead" }, r?.stale ? "The plan changed after it was approved, so it needs an OK again." : r ? "The clips were stopped. Say go to carry on." : test ? `Watch it. If the story works, test ${count(n, "shot")} first to see the real look.` : "Watch it. If the story works, say go and Claude makes the real clips."),
         h("div", { class: "stats" }, stat(l.length, l.length === 1 ? "shot" : "shots"), test ? stat(costOf(e, ts), going ? "credits to finish the test" : `credits, ${n} shot test`) : null, stat(costOf(e, left), test ? "credits, whole episode" : "credits, no retakes"), used ? stat(used, "used so far") : null),
         sofar(),
-        btn(test ? (going ? "Finish the test" : `Test ${count(n, "shot")} first`) : "OK, make it", () => okSheet(e), "hot big"), changes(), h("p", { class: "sm muted" }, test ? "Nothing is spent until you set a limit on the next screen. You can pick the whole episode there instead." : "Nothing is spent until you set a limit on the next screen.")); }
-    if (at === 4 && testDone(e)) return box("THE TEST IS IN", 1, h("p", { class: "lead" }, `Watch the ${count(testIds(e).length, "test clip")}. If you like the look, make the rest.`), grid(testIds(e).map((id) => doc(doc(id).data.file)).filter(Boolean), null, true), meter(), btn("Make the rest", () => okSheet(e, true), "hot big"), changes());
-    if (at === 4) { const bad = takesFor(e.id).filter((x) => x.status === "bad"), test = tests.length, nc = nextCost(e), short = nc > 0 && round(r.cap - used) < nc;
-      return box(short ? "THE LIMIT IS USED UP" : test ? "THE TEST IS APPROVED" : "THE CLIPS ARE APPROVED", short ? 0 : 1, h("p", { class: "lead" }, !mine ? `${name(r.by)} approved this one with their own credits.` : short ? `${used} of ${r.cap} credits are spent and the next clip costs about ${nc}. Raise the limit to carry on.` : made || used ? "Claude can carry on where it stopped." : test ? `Claude can make the ${count(test, "test shot")} now.` : "Claude can make the clips now."), meter(), sofar(),
+        btn(test ? (going ? "Finish the test" : `Test ${count(n, "shot")} first`) : "OK, make it", () => okSheet(e), "hot big"), changes(), h("p", { class: "sm muted" }, test ? "Nothing is spent until you set a limit on the next screen. You can pick a part of the episode or all of it there instead." : "Nothing is spent until you set a limit on the next screen. You can make just a part of it first.")); }
+    if (at === 4 && testDone(e) && kind === "test") return box("THE TEST IS IN", 1, h("p", { class: "lead" }, `Watch the ${count(only.length, "test clip")}. If you like the look, make the rest.`), grid(only.map((id) => doc(doc(id).data.file)).filter(Boolean), null, true), meter(), btn("Make the next part", () => okSheet(e, true), "hot big"), changes());
+    if (at === 4 && testDone(e)) return box("THIS PART IS IN", 1, h("p", { class: "lead" }, "Watch it in Sections below. Approve it or say what to change, then make the next part."), meter(), btn("Make the next part", () => okSheet(e, true), "hot big"), toSecs());
+    if (at === 4) { const bad = takesFor(e.id).filter((x) => x.status === "bad"), test = kind === "test" ? only.length : 0, nc = nextCost(e), short = nc > 0 && round(r.cap - used) < nc, next = openShots(e).some((s) => hasPic(s) && shotCost(e, s) === nc) ? "clip" : "shot";
+      return box(short ? "THE LIMIT IS USED UP" : test ? "THE TEST IS APPROVED" : kind === "part" ? "THIS PART IS APPROVED" : "THE CLIPS ARE APPROVED", short ? 0 : 1, h("p", { class: "lead" }, !mine ? `${name(r.by)} approved this one with their own credits.` : short ? `${used} of ${r.cap} credits are spent and the next ${next} costs about ${nc}. Raise the limit to carry on.` : made || used ? "Claude can carry on where it stopped." : test ? `Claude can make the ${count(test, "test shot")} now.` : "Claude can make the clips now."), meter(), sofar(),
         mine && (short ? btn("Raise the limit", () => limitSheet(e), "hot big") : startBtn(made || used ? "Keep going" : test ? "Start the test" : "Start the clips", engineAsk(e) + ` I approved up to ${r.cap} credits.`, e.id)), mine && !short && away(), mine && !short && btn("Change the limit", () => limitSheet(e), "wide"), stop(),
         bad.length ? h("details", {}, h("summary", {}, `Tries that got thrown out (${bad.length})`), h("ul", { class: "sm" }, bad.slice(0, 6).map((x) => h("li", {}, `${x.what}: ${x.why}`)))) : null); }
-    if (at === 5) return box("STEP 6 OF 6", 0, h("p", { class: "lead" }, "Every shot has its clip. Claude can put the cut together."), meter(), startBtn("Put the cut together", engineAsk(e), e.id), away());
-    return box("THE CUT IS IN", 1, h("p", { class: "lead" }, "Watch it, then approve it or say what to change."), meter());
+    if (at === 5) return box("STEP 6 OF 6", 0, h("p", { class: "lead" }, cutBehind(e) ? "The changed clips are in. Claude can put the cut together again." : "Every shot has its clip. Claude can put the cut together."), meter(), startBtn(cutBehind(e) ? "Put the new cut together" : "Put the cut together", engineAsk(e), e.id), away());
+    const secs = sectionsOf(e).filter((x) => x.shots.some(isClip)), okd = secs.filter((x) => secState(x) === "ok").length;
+    return box("THE CUT IS IN", 1, h("p", { class: "lead" }, secs.length ? `Watch it, then approve it section by section below, or say what to change. ${okd} of ${secs.length} approved.` : "Watch it, then approve it or say what to change."), meter(), secs.length ? toSecs() : null);
+  }
+  /** Watch one section: its clips, one after the other, the way they will sit in the finished video. */
+  function watchPart(e, x) {
+    const all = shots(e.id), list = x.shots.filter(isClip); if (!list.length) return; let i = 0, d = null;
+    const cap = h("p", { class: "sm" }), v = h("video", { controls: true, playsinline: true, preload: "auto" }), dots = h("div", { class: "row shotdots" });
+    const show = (n, play) => { i = Math.max(0, Math.min(list.length - 1, n)); const s2 = list[i], f = doc(s2.data.file); v.poster = thumb(f) || ""; v.src = src(f); cap.replaceChildren(h("b", {}, `Shot ${all.indexOf(s2) + 1} of ${all.length}. `), s2.data.what || "", capOf(s2) ? h("span", { class: "muted" }, ` "${capOf(s2)}"`) : null);
+      dots.replaceChildren(...list.map((y, k) => h("button", { type: "button", class: "shotdot", "aria-pressed": String(k === i), "aria-label": `Shot ${all.indexOf(y) + 1}`, onclick: () => show(k, true) }, String(all.indexOf(y) + 1)))); if (play) v.play().catch(() => {}); };
+    v.addEventListener("ended", () => { if (i < list.length - 1) show(i + 1, true); });
+    const st = secState(x), ans = h("div", { class: "row" }, st === "ready" ? btn("Looks good", guard(async () => { d.close(); await partSay(e, x, { v: "yes" }); }), "hot") : null, st !== "redo" ? btn("Needs changes", () => { v.pause(); d.close(); askPart(e, x, list[i]); }) : null);
+    show(0, false);
+    d = modal(`${x.name}`, h("div", { class: "stack watch" }, h("div", { class: "stage" }, v), cap, list.length > 1 ? dots : null, ans), { light: true });
+    d.addEventListener("close", () => { v.pause(); v.removeAttribute("src"); v.load(); });
+  }
+  const partSay = async (e, x, body) => { await flush(); const r2 = await api(`doc/${e.id}/part`, { shots: x.shots.map((s) => s.id), name: `the part from ${x.name}`, ...body }); await sync(true); return r2; };
+  /** Say what should change in a section. It is written down, and nothing is made again until the OK. */
+  function askPart(e, x, at) {
+    const all = shots(e.id), list = x.shots.filter(isClip), t = h("textarea", { rows: 3, maxlength: 2000, "aria-label": "What should change?", placeholder: "What should change?" });
+    const boxes = list.map((s) => [s, h("input", { type: "checkbox", checked: !at || at === s })]);
+    const d = modal(`What should change in ${x.name}?`, h("form", { class: "stack", onsubmit: guard(async (ev) => { ev.preventDefault(); const ids = boxes.filter((b) => b[1].checked).map((b) => b[0].id);
+      if (!t.value.trim()) return toast("Say what should change."); if (!ids.length) return toast("Pick at least one shot.");
+      await flush(); await api(`doc/${e.id}/part`, { shots: ids, v: "no", why: t.value.trim(), name: `the part from ${x.name}` }); d.close(); await sync(true); toast("Written down. Nothing is made again until you say OK."); }) },
+      t, h("div", { class: "stack" }, h("strong", { class: "sm" }, list.length > 1 ? "Which shots" : "The shot"), h("div", { class: "picklist" }, boxes.map(([s, b]) => h("label", { class: "row nowrap" }, b, h("span", {}, `${all.indexOf(s) + 1}. ${s.data.what || "Shot"}`))))),
+      h("p", { class: "sm muted" }, "Making a shot again costs credits, so it waits for your OK with the price."), h("button", { class: "btn hot" }, "Ask for changes")), { light: true });
+    t.focus();
+  }
+  /** The episode in sections of about half a minute: watch each one, approve it or say what to change. */
+  function sectionsBox(e) {
+    const secs = sectionsOf(e), l = shots(e.id); if (!secs.length || !l.some((s) => isClip(s) || hasPic(s))) return null;
+    const okd = secs.filter((x) => secState(x) === "ok").length, final = videos(e)[0];
+    const jump = (x) => { const v = $(".stagebox video"); if (!v) return; v.currentTime = x.from; v.play().catch(() => {}); v.scrollIntoView({ block: "center", behavior: "smooth" }); };
+    const row = (x) => { const st = secState(x), clips = x.shots.filter(isClip).length, n = x.shots.length, a = l.indexOf(x.shots[0]) + 1, b = l.indexOf(x.shots[n - 1]) + 1, why = x.shots.find(redo)?.data.redoWhy;
+      const chip = { ok: "Approved", ready: "Ready to watch", redo: "Changes asked", making: `${clips} of ${n} clips made`, none: "Not made yet" }[st];
+      return h("li", { class: "sec " + st }, h("div", { class: "grow stack" }, h("div", { class: "row" }, h("strong", {}, x.name), h("span", { class: "sstate " + st }, chip)), h("span", { class: "sm muted" }, a === b ? `Shot ${a}` : `Shots ${a} to ${b}`), why ? h("p", { class: "sm" }, `"${why}"`) : null),
+        h("div", { class: "row" }, clips ? btn([icon("play"), "Watch"], () => watchPart(e, x), "small") : null, final && clips ? btn("In the video", () => jump(x), "small") : null,
+          st === "ready" ? btn("Looks good", guard(() => partSay(e, x, { v: "yes" })), "small hot") : st === "ok" ? h("button", { type: "button", class: "btn small", "aria-pressed": "true", onclick: guard(() => partSay(e, x, { v: "" })) }, "Approved") : null,
+          clips && st !== "redo" ? btn("Needs changes", () => askPart(e, x), "small") : null)); };
+    return h("section", { class: "stack parts" }, h("div", { class: "row end" }, h("h2", {}, "Sections"), h("span", { class: "sm muted" }, `${okd} of ${secs.length} approved`)),
+      h("p", { class: "sm muted" }, "Watch each part of the video, then approve it or say what to change. A change is only made after you OK its price."), h("ul", { class: "seclist" }, secs.map(row)));
   }
   const CLAIM = 2 * 24 * 3600e3;
   const makerOf = (s) => (s.data.maker && s.data.status === "Making it" && Date.now() - s.data.makerAt < CLAIM ? s.data.maker : "");
@@ -1010,11 +1114,13 @@
         const cut = videos(e).find((f) => !(f.data.yes || []).includes(me) && !(f.data.no || []).includes(me));
         const stuck = okd ? l.filter((s) => !isClip(s) && takesFor(e.id).filter((t) => t.shot_id === s.id && t.status === "bad" && t.created_at >= r.at).length >= 3).length : 0;
         const put = (rank, line, label, short, tail, sub = "") => need.push({ e, rank, hash, head: T, line, label, short, tail, sub });
-        if (cut) put(1, cut.created_by === me ? "The cut is in. Watch it, then approve it or say what to change." : `${name(cut.created_by)} finished a cut. Watch it and leave a note.`, "Watch the cut", cut.created_by === me ? `The cut of ${T} is in` : `${name(cut.created_by)} finished a cut of ${T}`, "Watch it and leave a note");
+        if (fixWait(e).length) put(0, "You asked for changes. Look at the price and say OK, and Claude makes them.", "Open it", `${T} has changes waiting for your OK`, "Say OK to the changes", `${count(fixWait(e).length, "shot")}, about ${costOf(e, fixWait(e))} credits.`);
+        else if (cut) put(1, cut.created_by === me ? "The cut is in. Watch it, then approve it or say what to change." : `${name(cut.created_by)} finished a cut. Watch it and leave a note.`, "Watch the cut", cut.created_by === me ? `The cut of ${T} is in` : `${name(cut.created_by)} finished a cut of ${T}`, "Watch it and leave a note");
         else if (busy) continue;
+        else if (at === 4 && okd && testDone(e) && runKind(e) === "part") put(0, "A new part is in. Watch it, approve it or say what to change, then make the next part.", "Watch the part", `A new part of ${T} is in`, "Watch it", `${usedOn(e)} of ${r.cap} credits used.`);
         else if (at === 4 && okd && testDone(e)) put(0, "The test clips are in. Watch them, then make the rest or say what to change.", "Watch the test", `The test clips of ${T} are in`, "Watch them", `${usedOn(e)} of ${r.cap} credits used.`);
         else if (stuck) put(0, `${count(stuck, "shot")} did not work after 3 tries. Say what to change.`, "Open it", `${T} is stuck on ${count(stuck, "shot")}`, "Say what to change");
-        else if (at === 3 && own) put(0, r?.stale ? "The plan changed, so it needs your OK again." : "The plan is ready. Watch the rough cartoon, then say go.", "Watch the plan", `${T} is ready for your OK`, "Watch the plan", `${count(l.length, "shot")}, about ${costOf(e, l.filter((s) => !isClip(s)))} credits. ${usedOn(e) ? usedOn(e) + " used so far." : "Nothing spent yet."}`);
+        else if (at === 3 && own) put(0, r?.stale ? "The plan changed, so it needs your OK again." : "The plan is ready. Watch the rough cartoon, then say go.", "Watch the plan", `${T} is ready for your OK`, "Watch the plan", `${count(l.length, "shot")}, about ${costOf(e, l.filter((s) => !isDone(s)))} credits. ${usedOn(e) ? usedOn(e) + " used so far." : "Nothing spent yet."}`);
         else if (at === 4 && okd) put(2, "It is approved. Start Claude on the clips.", "Open it", `${T} is approved`, "Start the clips");
         else if (at === 5 && own) put(2, "Every shot has its clip. Claude can put the cut together.", "Open it", `${T} is ready to put together`, "Start the cut");
         else if (at < 3 && own) put(3, ["Claude can write the script.", "Claude can make the storyboard.", "Claude can make the rough cartoon."][at], "Open it", `${T} needs ${["a script", "a storyboard", "a rough cartoon"][at]}`, "Claude can make it");
@@ -1214,7 +1320,7 @@
     const scenes = scenesOf(e.id).filter((s) => s.head).length, secs = list.reduce((n, s) => n + shotSecs(s), 0);
     const row = (tabName, t, sub) => h("a", { class: "rowlink", href: `#${base}/${tabName}` }, h("strong", { class: "grow" }, t), h("span", { class: "muted" }, sub), icon("next"));
     return [h("div", { class: "top" }, crumb(showHash(e.show_id, "episodes"), "Episodes"), h("div", { class: "row nowrap" }, h("div", { class: "grow" }, quiet(e, "title", note, { class: "quiet h1", "aria-label": "Episode title" })), note, ibtn("more", "More", more)), sixPills(e)),
-      h("div", { class: "epmain" }, h("div", { class: "stack stagebox" }, stage), panel(e)),
+      h("div", { class: "epmain" }, h("div", { class: "stack stagebox" }, stage), panel(e)), sectionsBox(e),
       h("div", { class: "rows" }, row("script", "Script", scriptOf(e) ? (scenes ? count(scenes, "scene") : "Written") : "Not written yet"), row("shots", "Storyboard", list.length ? `${count(list.length, "shot")}, ${clock(secs)}` : "No shots yet"),
         row("wire", "Rough cartoon", e.data.wire ? "Watch it or change the text behind it" : "Not made yet"), fs.length ? row("files", "Files", count(fs.length, "file")) : null),
       h("section", { class: "stack epnotes" }, h("div", { class: "row end" }, h("h2", {}, "Notes"), others().length ? h("button", { type: "button", class: "link", onclick: () => tell(doc(e.id) || e) }, others().length > 1 ? "Send it to someone" : `Send it to ${others()[0].name}`) : null),

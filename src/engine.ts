@@ -11,7 +11,7 @@ import { type WorkEnv, type Doc, type Data, type Member, Fail, bump, claim, getD
 import { touch } from "./start";
 
 export type Take = { id: string; episode_id: string; shot_id: string; email: string; what: string; credits: number; status: string; why: string; created_at: number; done_at: number | null };
-export type Run = { on: boolean; cap: number; by: string; at: number; sig: string; only?: string[] };
+export type Run = { on: boolean; cap: number; by: string; at: number; sig: string; only?: string[]; kind?: "part" };
 type View = Omit<Doc, "data"> & { data: Data };
 /** Tries at one shot before a person has to look at it. */
 export const TRIES = 3;
@@ -44,9 +44,25 @@ const PLACE_COST = 2;
 const placeOf = (s: View) => str(s.data.place, 80) || "the main place";
 export const placesOf = (list: View[]) => [...new Set(list.map(placeOf))];
 const placePic = (docs: View[], ep: string, name: string) => docs.filter((d) => d.kind === "file" && d.episode_id === ep && d.data.place === name && String(d.data.mime || "").startsWith("image/")).pop();
-/** The shots an approval covers: the picked ones for a test, else the whole plan. */
-const covered = (r: Run | null, list: View[]): View[] => { const only = r && Array.isArray(r.only) ? r.only : []; return only.length ? list.filter((s) => only.includes(s.id)) : list; };
-const isTest = (r: Run | null) => !!r && Array.isArray(r.only) && r.only.length > 0;
+/** The shots an approval covers: the picked ones for a test or a part, else the whole plan. A change a person asked for is only covered by an OK given after they asked, so a remake always has its own yes. */
+const covered = (r: Run | null, list: View[]): View[] => { const only = r && Array.isArray(r.only) ? r.only : []; return list.filter((s) => (!only.length || only.includes(s.id)) && (!s.data.redoWhy || (!!r && r.at >= (Number(s.data.redoAt) || 0)))); };
+const some = (r: Run | null) => !!r && Array.isArray(r.only) && r.only.length > 0;
+const isPart = (r: Run | null) => some(r) && r!.kind === "part";
+const isTest = (r: Run | null) => some(r) && r!.kind !== "part";
+/** Every shot gets a still first: the start picture. It is cheap to fix, and the clip is made from exactly that picture. */
+const FRAME_COST = 2;
+const frameKey = (id: string) => `frame:${id}`;
+/** What is on each shot: its clip, its start picture, whether it is done, and whether a person approved the clip that is there now. */
+function look(docs: View[]) {
+  const live = new Map(docs.map((d) => [d.id, d])), kind = (s: View, k: string) => { const f = live.get(String(s.data.file || "")); return f && String(f.data.mime || "").startsWith(k) ? f : undefined; };
+  const clip = (s: View) => kind(s, "video/"), pic = (s: View) => kind(s, "image/"), has = (s: View) => !!clip(s) && !s.data.redoWhy;
+  return { clip, pic, has, okd: (s: View) => has(s) && s.data.okFile === s.data.file };
+}
+/** What is still to pay for, with no retakes: a start picture and a clip for each shot, and one picture for each place. */
+function estimate(docs: View[], ep: string, list: View[], rate: number): number {
+  const L = look(docs), todo = list.filter((s) => !L.has(s));
+  return Math.round((costOf(todo, rate) + FRAME_COST * todo.filter((s) => !L.pic(s)).length + PLACE_COST * placesOf(todo).filter((p) => !placePic(docs, ep, p)).length) * 100) / 100;
+}
 
 /**
  * Every step is its own job, done by a fresh agent with only its own brief, so the one who writes is not the one who draws,
@@ -54,10 +70,11 @@ const isTest = (r: Run | null) => !!r && Array.isArray(r.only) && r.only.length 
  */
 const ROLES: Record<string, [string, string]> = {
   script: ["The script writer", "You write for children of 3 to 6 and the parent beside them. One lesson, short lines, about 2 words a second, real pauses where a child can answer, and nothing a child could copy and get hurt. You only write the script. Do not make shots, pictures or the wireframe."],
-  board: ["The storyboard artist", "You turn the finished script into shots. Do not change the story or the lines. One action per shot, wide shots to show where we are and close-ups for faces and jokes. Every shot gets a full prompt someone else can use without asking you anything."],
+  board: ["The storyboard artist", "You turn the finished script into shots. Do not change the story or the lines. One action per shot, wide shots to show where we are and close-ups for faces and jokes. Every shot gets a full prompt someone else can use without asking you anything. Before you write the prompts, read the list of what already went wrong in look_guide, and write every shot so none of it can happen: poses these bodies can really do, and hands doing only what their hands can do."],
   wire: ["The wireframe maker", "You make the rough cartoon so people can judge the story and the timing before any credits are spent. Follow the script and the storyboard exactly. If their lengths do not agree, fix nothing yourself: say so in what you report."],
   place: ["The set painter", "You make one empty picture of one place. Nobody in it, no letters. Every clip there will copy it, so the colors and the furniture have to be right."],
-  clip: ["The clip maker", "You make one clip, once, from the prompt, the cast pictures and the picture of the place. You do not judge your own clip."],
+  frame: ["The picture maker", "You make one still picture: the first frame of one shot. The clip is made from exactly this picture, so how everyone looks is decided here, where a mistake is cheap to fix. Read the list of what already went wrong in look_guide before you write the prompt. Say what is there, not what is missing, and give every body a pose it can really do. You do not judge your own picture."],
+  clip: ["The clip maker", "You make one clip, once, by bringing the start picture to life. The picture already decides how everyone looks, so you write only what moves, who says the line and how, and the sounds. You do not judge your own clip."],
   cut: ["The editor", "You join what is there, in storyboard order. You make no new clips and spend no credits."],
 };
 const hand = (k: string) => `AGENT FOR THIS JOB: ${ROLES[k][0]}. Give the whole job below to a fresh agent that has done no other step of this episode, and pass it this text. If you cannot start agents, do it yourself and keep to this role.\n${ROLES[k][1]}\n`;
@@ -81,11 +98,13 @@ export async function approveRun(env: WorkEnv, me: Member, d: Doc, b: Data): Pro
   const used = spent(await takesOf(env, d.id));
   if (cap <= used) throw new Fail(400, `This episode has already used ${used} credits. The limit has to be higher than that.`);
   const pick = Array.isArray(b.only) ? [...new Set(b.only.map((x) => String(x)))].filter((x) => list.some((s) => s.id === x)) : [];
-  if (Array.isArray(b.only) && (!pick.length || pick.length > TEST_MOST)) throw new Fail(400, `Pick 1 to ${TEST_MOST} shots for the test.`);
-  const run: Run = { on: true, cap, by: me.email, at: now(), sig: planSig(e, list), ...(pick.length ? { only: pick } : {}) };
+  const part = b.kind === "part";
+  if (Array.isArray(b.only) && !part && (!pick.length || pick.length > TEST_MOST)) throw new Fail(400, `Pick 1 to ${TEST_MOST} shots for the test.`);
+  if (part && !pick.length) throw new Fail(400, "Pick the shots of this part.");
+  const run: Run = { on: true, cap, by: me.email, at: now(), sig: planSig(e, list), ...(pick.length ? { only: pick } : {}), ...(part ? { kind: "part" as const } : {}) };
   // What they looked at has to be what is saved now.
   if (b.sig && b.sig !== run.sig) throw new Fail(409, "The plan just changed. Look it over again.");
-  await env.DB.batch([env.DB.prepare("UPDATE work_docs SET data = json_set(data, '$.run', json(?), '$.stage', 'Clips'), updated_by = ?, updated_at = ? WHERE id = ?").bind(JSON.stringify(run), me.email, now(), d.id), log(env, me.email, d.id, pick.length ? `approved a test of ${pick.length} ${pick.length === 1 ? "shot" : "shots"} of "${titleOf(e.data)}", up to ${cap} credits` : `approved the plan of "${titleOf(e.data)}", up to ${cap} credits`), bump(env)]);
+  await env.DB.batch([env.DB.prepare("UPDATE work_docs SET data = json_set(data, '$.run', json(?), '$.stage', 'Clips'), updated_by = ?, updated_at = ? WHERE id = ?").bind(JSON.stringify(run), me.email, now(), d.id), log(env, me.email, d.id, pick.length ? `approved ${part ? "a part" : "a test"} of ${pick.length} ${pick.length === 1 ? "shot" : "shots"} of "${titleOf(e.data)}", up to ${cap} credits` : `approved the plan of "${titleOf(e.data)}", up to ${cap} credits`), bump(env)]);
   return { ok: true };
 }
 
@@ -109,16 +128,26 @@ async function stepText(env: WorkEnv, me: Member, id: string, picture: (f: View)
   const docs = await load(env, id), e = docs.find((x) => x.id === id && x.kind === "episode");
   if (!e) throw new Fail(404, "There is no episode with that id. Use overview to find it.");
   const list = inPlan(docs, id), live = new Map(docs.map((d) => [d.id, d])), T = `"${titleOf(e.data)}" [id ${id}]`, takes = await takesOf(env, id), used = spent(takes), rate = rateOf(e);
-  if (docs.some((d) => d.kind === "file" && d.data.type === "episode")) return `${T} has a finished cut. WAITING FOR A PERSON to watch it. Read their comments with get_episode, and fix what they ask for.`;
+  const L = look(docs), cutFile = docs.filter((d) => d.kind === "file" && d.data.type === "episode").sort((a, b) => a.created_at - b.created_at).pop();
+  // A cut stands until a person asks for a change on a section, or clips newer than it are all in.
+  const behind = !!cutFile && list.length > 0 && list.every(L.has) && list.some((s) => L.clip(s)!.created_at > cutFile.created_at);
+  if (cutFile && !list.some((s) => s.data.redoWhy) && !behind) return `${T} has a finished cut. WAITING FOR A PERSON to watch it. Read their comments with get_episode, and fix what they ask for. When they ask for changes on a section in the Workhouse, next_step names the shots to make again.`;
   if (!e.data.script && !docs.some((d) => d.kind === "line")) return `DO THIS NEXT for ${T}: write the script (step 1 of 6, no credits).\n${hand("script")}Read get_episode, good_to_know and get_character for everyone in it. Before saving, have ${CHECKER} read it the way a parent would: one lesson, facts right, calm, nothing unsafe, and short enough to say in the time. Fix what it finds. Then save_script. Then call next_step again.`;
   if (!list.length) return `DO THIS NEXT for ${T}: make the storyboard (step 2 of 6, no credits).\n${hand("board")}Read the script and look_guide. Split it into shots of 4 to 10 seconds, one action each, and give every shot what we see, the line, the seconds, a full prompt and its cast. Use save_shots. Then call next_step again.`;
   if (!e.data.wire) return `DO THIS NEXT for ${T}: make the wireframe (step 3 of 6, no credits).\n${hand("wire")}Read wireframe_guide, follow the script and the storyboard, and use save_wireframe. Then call next_step again.`;
-  const stop = blocked(e, list, me), all = costOf(list, rate) + PLACE_COST * placesOf(list).filter((p) => !placePic(docs, id, p)).length;
-  if (stop) return `WAITING FOR A PERSON (step 4 of 6) on ${T}. ${stop}\nDo not make anything that costs credits. Tell them it is ready to watch: ${list.length} shots, about ${all} credits with no retakes, place pictures included, at ${rate} a second (${makerName(e)})${used ? `, ${used} already used` : ""}. Check the real price first, since prices change.`;
-  const run = runOf(e)!, tries = (s: View) => takes.filter((t) => t.shot_id === s.id && t.status === "bad" && t.created_at >= run.at), has = (s: View) => { const f = live.get(String(s.data.file || "")); return !!f && String(f.data.mime || "").startsWith("video/"); };
-  const out = takes.filter((t) => t.status === "out" && t.email === me.email), plan = covered(run, list), open = plan.filter((s) => !has(s)), stuck = open.filter((s) => tries(s).length >= TRIES), go = open.filter((s) => tries(s).length < TRIES && !out.some((t) => t.shot_id === s.id));
-  const money = `Used ${used} of ${run.cap} credits.`;
+  const stop = blocked(e, list, me), all = estimate(docs, id, list, rate);
+  const redo = list.filter((s) => s.data.redoWhy);
+  if (stop && redo.length) return `WAITING FOR A PERSON on ${T}. They asked for changes on ${redo.length === 1 ? "this shot" : "these shots"}:\n${redo.map((s) => `- shot ${list.indexOf(s) + 1} [id ${s.id}]: ${str(s.data.redoWhy, 600)}`).join("\n")}\nMaking ${redo.length === 1 ? "it" : "them"} again costs about ${estimate(docs, id, redo, rate)} credits, and that needs their OK on the episode in the Workhouse. Make nothing until they give it.`;
+  if (stop) return `WAITING FOR A PERSON (step 4 of 6) on ${T}. ${stop}\nDo not make anything that costs credits. Tell them it is ready to watch: ${list.length} shots, about ${all} credits with no retakes, start pictures and place pictures included, at ${rate} a second (${makerName(e)})${used ? `, ${used} already used` : ""}. They can start with a short test or with the first part. Check the real price first, since prices change.`;
+  const run = runOf(e)!, money = `Used ${used} of ${run.cap} credits.`, since = (s: View) => Math.max(run.at, Number(s.data.redoAt) || 0), bad = (key: string, s: View) => takes.filter((t) => t.shot_id === key && t.status === "bad" && t.created_at >= since(s));
+  const tries = (s: View) => bad(s.id, s), ftries = (s: View) => bad(frameKey(s.id), s), has = L.has;
+  const out = takes.filter((t) => t.status === "out" && t.email === me.email), plan = covered(run, list), open = plan.filter((s) => !has(s));
+  const stuck = open.filter((s) => tries(s).length >= TRIES || (!L.pic(s) && ftries(s).length >= TRIES)), go = open.filter((s) => !stuck.includes(s) && !out.some((t) => t.shot_id === s.id || t.shot_id === frameKey(s.id)));
+  const bit = isTest(run) ? " in this test" : isPart(run) ? " in this part" : "";
+  const ask = list.filter((s) => s.data.redoWhy && !plan.includes(s)), asked = () => `WAITING FOR A PERSON on ${T}. They asked for changes on ${ask.length === 1 ? "this shot" : "these shots"}:\n${ask.map((s) => `- shot ${list.indexOf(s) + 1} [id ${s.id}]: ${str(s.data.redoWhy, 600)}`).join("\n")}\nMaking ${ask.length === 1 ? "it" : "them"} again costs about ${estimate(docs, id, ask, rate)} credits, and that needs its own OK on the episode in the Workhouse. Make nothing until they give it. ${money}`;
   if (out.length) return `FINISH THESE FIRST on ${T}: tries that were started and never closed. Look each one up in Higgsfield, then use finish_take. Do not make them again.\n${out.map((t) => `- take_id ${t.id}: ${t.what}, ${t.credits} credits`).join("\n")}\n${money}`;
+  if (!open.length && ask.length) return asked();
+  if (isPart(run) && !open.length && list.some((s) => !has(s))) return `WAITING FOR A PERSON on ${T}. This part is made: ${plan.length} ${plan.length === 1 ? "clip is" : "clips are"} on ${plan.length === 1 ? "its shot" : "their shots"}. ${money}\nMake nothing more. Tell them to watch it on the episode in the Workhouse. They approve each section there or say what to change, and then they approve the next part with a limit.`;
   if (isTest(run) && !open.length) return `WAITING FOR A PERSON on ${T}. The test is done: ${plan.length} ${plan.length === 1 ? "clip is" : "clips are"} on ${plan.length === 1 ? "its shot" : "their shots"}. ${money}\nMake nothing more. Tell them to watch the test clips on the episode in the Workhouse. If they like the look, they approve the whole episode there with a new limit. If not, they say what to change.`;
   const bare = placesOf(plan).find((p) => !placePic(docs, id, p));
   if (bare && go.length) {
@@ -130,12 +159,18 @@ async function stepText(env: WorkEnv, me: Member, id: string, picture: (f: View)
     const s = go[0], names = (Array.isArray(s.data.cast) ? s.data.cast : []).map(String), cast = names.length ? (await env.DB.prepare("SELECT * FROM work_docs WHERE deleted = 0 AND kind = 'character' AND (show_id IS ? OR id IN (SELECT value FROM json_each(?)))").bind(e.show_id, JSON.stringify(names)).all<Doc>()).results.map(view) as View[] : [];
     const mine = cast.filter((c) => names.some((n) => n === c.id || n.toLowerCase() === titleOf(c.data).toLowerCase())), refs: string[] = [];
     for (const c of mine) refs.push(`- ${titleOf(c.data)}: ${c.data.prompt || "no look written yet"}${c.data.element ? `\n  Higgsfield character element: ${c.data.element} (only works in the account that made it; otherwise use the picture)` : ""}${c.data.cover ? `\n  Picture: ${await picture({ ...c, id: String(c.data.cover) })}` : ""}`);
-    const secs = Math.max(SHORTEST, Number(s.data.secs) || SHORTEST), old = tries(s);
+    const secs = Math.max(SHORTEST, Number(s.data.secs) || SHORTEST), frame = L.pic(s), old = frame ? tries(s) : ftries(s), n = list.indexOf(s) + 1;
     const room = placePic(docs, id, placeOf(s));
-    return `DO THIS NEXT for ${T}: make shot ${list.indexOf(s) + 1} of ${list.length} (step 5 of 6). ${go.length} left to make${isTest(run) ? " in this test" : ""}.\n${hand("clip")}shot_id ${s.id}\nWhat we see: ${s.data.what || ""}\n${s.data.line ? `Line: ${s.data.line}\n` : ""}Seconds: ${secs}\nPrompt: ${s.data.prompt || "write one from look_guide"}\n${room ? `The place, ${placeOf(s)}. Use this picture: ${await picture(room)}\n` : ""}${refs.length ? `Cast:\n${refs.join("\n")}\n` : ""}${old.length ? `Already tried ${old.length} of ${TRIES} times. Fix this in the prompt: ${old.map((t) => t.why).join(" / ")}\n` : ""}Make it with ${makerName(e)}, about ${Math.round(secs * rate * 100) / 100} credits. ${money}\n1. Get the real price from Higgsfield's cost estimate and check the balance. 2. start_take with that price. If it says no, stop. 3. Make it once. 4. Give the result to ${CHECKER}. Give it the first, middle and last frame, the cast pictures, the line, and the check list at the end of look_guide. It answers good, or bad with exactly what is wrong. 5. finish_take with its answer: good, bad with why, or failed if nothing was made. Then call next_step again.`;
+    // What the checker threw out on other shots of this episode, so the same mistake is not paid for twice.
+    const learned = takes.filter((t) => t.status === "bad" && t.why && t.shot_id !== s.id && t.shot_id !== frameKey(s.id)).slice(-4).map((t) => `- ${t.what}: ${t.why.slice(0, 320)}`);
+    const asked = s.data.redoWhy ? `A person watched the last clip of this shot and asked for this change: ${str(s.data.redoWhy, 1000)}\n` : "";
+    const notes = `${asked}${old.length ? `Already tried ${old.length} of ${TRIES} times. Fix this: ${old.map((t) => t.why).join(" / ")}\n` : ""}${learned.length ? `Learned on this episode, do not repeat it:\n${learned.join("\n")}\n` : ""}`;
+    const head = `shot_id ${s.id}\nWhat we see: ${s.data.what || ""}\n${s.data.line ? `Line: ${s.data.line}\n` : ""}`;
+    if (!frame) return `DO THIS NEXT for ${T}: make the start picture for shot ${n} of ${list.length} (step 5 of 6). ${go.length} left to make${bit}.\n${hand("frame")}${head}The shot's prompt: ${s.data.prompt || "write one from look_guide"}\nUse it for one still picture, the very first frame: leave out the spoken line, the sounds and the camera moves.\n${room ? `The place, ${placeOf(s)}. Use this picture: ${await picture(room)}\n` : ""}${refs.length ? `Cast:\n${refs.join("\n")}\n` : ""}${notes}Use the picture model and settings from look_guide, ${e.data.shape === "tall" ? "tall 9:16" : "wide 16:9"}, about ${FRAME_COST} credits. If that model is free on this account, use the free one and give the price as 0. ${money}\n1. Get the real price. 2. start_take with shot_id ${s.id}, frame true and that price. If it says no, stop. 3. Make it once. 4. Show it to ${CHECKER}, with the cast pictures and the check list at the end of look_guide. It counts hands, eyes and ears against the cast pictures, and checks the clothes, the colors, the place, that nothing has letters and that each character is there exactly once. It answers good, or bad with exactly what is wrong. 5. finish_take with its answer and the link to the picture. Then call next_step again.`;
+    return `DO THIS NEXT for ${T}: make shot ${n} of ${list.length} (step 5 of 6). ${go.length} left to make${bit}.\n${hand("clip")}${head}Seconds: ${secs}\nThe start picture, already checked: ${await picture(frame)}\nGive it to the clip model as a reference picture and write that the clip starts on exactly that picture. Do not describe how anyone looks again. Write what moves (one action), who says the line and in what voice, and two or three sounds, the way "Writing a clip prompt" in look_guide shows.\nThe shot's prompt, for the action, the voice and the sounds: ${s.data.prompt || "write one from look_guide"}\n${refs.length ? `Cast, for the checker:\n${refs.join("\n")}\n` : ""}${notes}Make it with ${makerName(e)}, about ${Math.round(secs * rate * 100) / 100} credits. ${money}\n1. Get the real price from Higgsfield's cost estimate and check the balance. 2. start_take with shot_id ${s.id} and that price. If it says no, stop. 3. Make it once. 4. Give the result to ${CHECKER}. Give it the first, middle and last frame, the start picture, the line, and the check list at the end of look_guide. It checks that everyone still looks like the start picture all the way through (hands, eyes, clothes), and that the action and the line are right. It answers good, or bad with exactly what is wrong. 5. finish_take with its answer: good, bad with why, or failed if nothing was made. Then call next_step again.`;
   }
-  if (stuck.length) return `WAITING FOR A PERSON on ${T}. ${stuck.length === 1 ? "This shot" : "These shots"} did not work after ${TRIES} tries, so stop and ask what to change:\n${stuck.map((s) => `- shot ${list.indexOf(s) + 1} [id ${s.id}]: ${tries(s).map((t) => t.why).join(" / ")}`).join("\n")}\n${money} If they change the shot, they approve the plan again and it gets fresh tries.`;
-  return `DO THIS NEXT for ${T}: put the cut together (step 6 of 6). Every shot has its clip.\n${hand("cut")}Join the clips in storyboard order (Higgsfield's sandbox has ffmpeg). Keep any music well under the voices, add titles there and not in the clips, and check that the sound never drops out. Then use save_cut with the link.\n${list.map((s, i) => `${i + 1}. file ${s.data.file}: ${String(s.data.what || "").slice(0, 90)}`).join("\n")}\nGet links with list_files. ${money}`;
+  if (stuck.length) return `WAITING FOR A PERSON on ${T}. ${stuck.length === 1 ? "This shot" : "These shots"} did not work after ${TRIES} tries, so stop and ask what to change:\n${stuck.map((s) => `- shot ${list.indexOf(s) + 1} [id ${s.id}]: ${[...ftries(s), ...tries(s)].map((t) => t.why).join(" / ")}`).join("\n")}\n${money} If they change the shot, they approve the plan again and it gets fresh tries.`;
+  return `DO THIS NEXT for ${T}: put the cut together (step 6 of 6). Every shot has its clip.\n${hand("cut")}${cutFile ? "There is an older cut. Save this one as a new version: the same title with v2, v3 and so on.\n" : ""}Join the clips in storyboard order (Higgsfield's sandbox has ffmpeg). Keep any music well under the voices, add titles there and not in the clips, and check that the sound never drops out. Then use save_cut with the link.\n${list.map((s, i) => `${i + 1}. file ${s.data.file}: ${String(s.data.what || "").slice(0, 90)}`).join("\n")}\nGet links with list_files. ${money}`;
 }
 
 /** Writes down a paid try before it is made. The cap is checked inside the INSERT, so two Claudes at once cannot slip past it. */
@@ -144,17 +179,22 @@ export async function startTake(env: WorkEnv, me: Member, a: Data): Promise<stri
   const credits = a.credits;
   const cost = Number(credits);
   if (credits === null || credits === "" || !(cost >= 0) || cost > 5000) throw new Fail(400, "Give the real price in credits, from Higgsfield's cost estimate.");
-  const place = str(a.place, 80), s = place ? null : (view(await getDoc(env, str(a.shot_id, 48))) as View);
+  const place = str(a.place, 80), s = place ? null : (view(await getDoc(env, str(a.shot_id, 48))) as View), frame = !!s && (a.frame === true || a.frame === "true");
   if (s && (s.kind !== "shot" || !s.episode_id)) throw new Fail(400, "That is not a shot of an episode.");
   const ep = s ? s.episode_id! : str(a.episode_id, 48), docs = await load(env, ep), e = docs.find((x) => x.id === ep && x.kind === "episode"), list = inPlan(docs, ep);
   if (!e || (s ? !list.some((x) => x.id === s.id) : !placesOf(list).includes(place))) throw new Fail(400, s ? "That shot is not in the plan." : "That place is not in the plan.");
   if (!s && placePic(docs, ep, place)) throw new Fail(409, "That place already has its picture. Call next_step.");
-  const key = s ? s.id : placeKey(ep, place), n = s ? list.findIndex((x) => x.id === s.id) + 1 : 0, what = s ? `Shot ${n}` : `Picture of ${place}`;
+  const L = look(docs), now_ = s ? list.find((x) => x.id === s.id)! : null;
+  if (now_ && frame && (L.pic(now_) || L.has(now_))) throw new Fail(409, `That shot already has its ${L.pic(now_) ? "start picture" : "clip"}. Call next_step.`);
+  if (now_ && !frame && !L.pic(now_)) throw new Fail(409, L.has(now_) ? "That shot already has its clip. Call next_step." : "That shot has no start picture yet. Make that first: call next_step. Nothing was started.");
+  const key = s ? (frame ? frameKey(s.id) : s.id) : placeKey(ep, place), n = s ? list.findIndex((x) => x.id === s.id) + 1 : 0, what = s ? (frame ? `Start picture for shot ${n}` : `Shot ${n}`) : `Picture of ${place}`;
   const stop = blocked(e, list, me);
   if (stop) throw new Fail(409, `${stop} Nothing was started.`);
   const run = runOf(e)!, takes = await takesOf(env, e.id), plan = covered(run, list);
-  if (isTest(run) && (s ? !plan.some((x) => x.id === s.id) : !placesOf(plan).includes(place))) throw new Fail(409, "Only the test shots are approved so far. Call next_step. Nothing was started.");
-  if (takes.filter((t) => t.shot_id === key && t.status === "bad" && t.created_at >= run.at).length >= TRIES) throw new Fail(409, `This ${s ? "shot" : "picture"} already had ${TRIES} tries. Ask the person what to change.`);
+  if (now_ && now_.data.redoWhy && !plan.includes(now_)) throw new Fail(409, "That change is not approved yet. Only the person can approve it, on the episode in the Workhouse. Nothing was started.");
+  if (some(run) && (s ? !plan.some((x) => x.id === s.id) : !placesOf(plan).includes(place))) throw new Fail(409, `Only ${isPart(run) ? "this part is" : "the test shots are"} approved so far. Call next_step. Nothing was started.`);
+  const from = Math.max(run.at, Number(now_?.data.redoAt) || 0);
+  if (takes.filter((t) => t.shot_id === key && t.status === "bad" && t.created_at >= from).length >= TRIES) throw new Fail(409, `This ${s && !frame ? "shot" : "picture"} already had ${TRIES} tries. Ask the person what to change.`);
   if (takes.some((t) => t.shot_id === key && t.status === "out")) throw new Fail(409, "A try at this shot is already being made. Close it with finish_take first.");
   if (s) await claim(env, me, await getDoc(env, s.id), true);
   const id = newId();
@@ -164,7 +204,7 @@ export async function startTake(env: WorkEnv, me: Member, a: Data): Promise<stri
   const used = spent(await takesOf(env, e.id));
   if (!r.meta.changes) { if (s) await claim(env, me, await getDoc(env, s.id), false); throw new Fail(409, `That would go over the limit: ${used} of ${run.cap} credits used, and this costs ${cost}. Stop and tell the person. Only they can raise it, in the Workhouse. Nothing was started.`); }
   await bump(env).run();
-  await touch(env, me, e.id, s ? `Making shot ${n} of ${list.length}` : `Making a picture of ${place}`);
+  await touch(env, me, e.id, s ? `Making ${frame ? "the start picture for " : ""}shot ${n} of ${list.length}` : `Making a picture of ${place}`);
   return `Go ahead. take_id ${id}. ${cost} credits set aside, ${used} of ${run.cap} used. Make it once, check it, then finish_take.`;
 }
 
@@ -177,13 +217,36 @@ export async function finishTake(env: WorkEnv, me: Member, a: Data): Promise<str
   const how = str(a.result, 10), why = str(a.why, 1000);
   if (!["good", "bad", "failed"].includes(how)) throw new Fail(400, "Say good, bad or failed.");
   if (how === "bad" && !why) throw new Fail(400, "Say what is wrong with it, so the next try can fix it.");
-  const spot = t.shot_id.startsWith("place:") ? t.shot_id.slice(`place:${t.episode_id}:`.length) : "", s = spot ? null : (view(await getDoc(env, t.shot_id, true)) as View), show = s ? s.show_id : (await getDoc(env, t.episode_id, true)).show_id;
+  const spot = t.shot_id.startsWith("place:") ? t.shot_id.slice(`place:${t.episode_id}:`.length) : "", frame = t.shot_id.startsWith("frame:"), s = spot ? null : (view(await getDoc(env, frame ? t.shot_id.slice(6) : t.shot_id, true)) as View), show = s ? s.show_id : (await getDoc(env, t.episode_id, true)).show_id;
   if (how === "good") {
     // The file takes the id of the try, so closing it twice never saves it twice.
-    await importFile(env, me.email, { id: t.id, url: a.url, name: str(a.title, 80) || t.what, show_id: show, episode_id: t.episode_id, quiet: true, data: { type: s ? "clip" : "concept", ...(s ? {} : { place: spot }), title: str(a.title, 200) || (s ? `${t.what}: ${str(s.data.what, 120)}` : t.what), prompt: str(a.prompt, 20_000) || (s ? str(s.data.prompt, 20_000) : ""), model: str(a.model, 200) } });
-    if (s && !s.deleted) await save(env, me.email, await getDoc(env, s.id), { set: { file: t.id, status: "Got it" } });
+    await importFile(env, me.email, { id: t.id, url: a.url, name: str(a.title, 80) || t.what, show_id: show, episode_id: t.episode_id, quiet: true, data: { type: s ? (frame ? "shot" : "clip") : "concept", ...(s ? {} : { place: spot }), title: str(a.title, 200) || (s ? `${t.what}: ${str(s.data.what, 120)}` : t.what), prompt: str(a.prompt, 20_000) || (s ? str(s.data.prompt, 20_000) : ""), model: str(a.model, 200) } });
+    if (s && !s.deleted) await save(env, me.email, await getDoc(env, s.id), { set: frame ? { file: t.id } : { file: t.id, status: "Got it" } });
+    // A new clip is a new thing to look at: the change that was asked is done, and the old approval does not carry over.
+    if (s && !frame) await env.DB.prepare("UPDATE work_docs SET data = json_remove(data, '$.redoWhy', '$.redoBy', '$.redoAt', '$.okFile', '$.okBy', '$.okAt') WHERE id = ?").bind(s.id).run();
   }
   const real = a.credits === undefined ? t.credits : Math.min(5000, Math.max(0, Number(a.credits) || 0));
   await env.DB.batch([env.DB.prepare("UPDATE work_takes SET status = ?, why = ?, credits = ?, done_at = ? WHERE id = ? AND status = 'out'").bind(how === "failed" ? "free" : how, why, how === "failed" ? 0 : real, now(), t.id), log(env, me.email, t.episode_id, `(with Claude) ${how === "good" ? "made" : how === "bad" ? "threw out a try at" : "had no luck with"} ${t.what.toLowerCase()}`), bump(env)]);
-  return `${how === "good" ? (s ? "Saved, and it is on the shot." : "Saved. Every shot there will use it.") : how === "bad" ? "Noted, the next try will see why." : "Closed, no credits counted."} Used ${spent(await takesOf(env, t.episode_id))} credits so far. Call next_step.`;
+  return `${how === "good" ? (s ? (frame ? "Saved. It is the start picture of the shot now." : "Saved, and it is on the shot.") : "Saved. Every shot there will use it.") : how === "bad" ? "Noted, the next try will see why." : "Closed, no credits counted."} Used ${spent(await takesOf(env, t.episode_id))} credits so far. Call next_step.`;
+}
+
+/** A person's answer on a section, from the page only: these shots look good, or they need a change. A change is only written down here: making it again needs its own OK with a price. */
+export async function markShots(env: WorkEnv, me: Member, d: Doc, b: Data): Promise<{ ok: true; n: number }> {
+  if (d.kind !== "episode") throw new Fail(400, "Only episodes have sections.");
+  const docs = await load(env, d.id), e = docs.find((x) => x.id === d.id)!, list = inPlan(docs, d.id), L = look(docs);
+  const ids = Array.isArray(b.shots) ? [...new Set(b.shots.map((x) => String(x)))] : [], picks = list.filter((s) => ids.includes(s.id));
+  if (!picks.length) throw new Fail(400, "Pick the shots.");
+  const v = b.v === "yes" || b.v === "no" ? b.v : "", why = str(b.why, 2000), name = str(b.name, 120) || "a section", clips = picks.filter((s) => L.clip(s));
+  if (v === "no" && !why) throw new Fail(400, "Say what should change.");
+  if (v && !clips.length) throw new Fail(400, "There are no clips there to answer yet.");
+  const at = now(), stmts: D1PreparedStatement[] = [];
+  for (const s of v ? clips : picks) {
+    if (v === "yes") stmts.push(env.DB.prepare("UPDATE work_docs SET data = json_remove(json_set(data, '$.okFile', ?, '$.okBy', ?, '$.okAt', ?), '$.redoWhy', '$.redoBy', '$.redoAt') WHERE id = ?").bind(String(s.data.file), me.email, at, s.id));
+    else if (v === "no") stmts.push(env.DB.prepare("UPDATE work_docs SET data = json_remove(json_set(data, '$.redoWhy', ?, '$.redoBy', ?, '$.redoAt', ?), '$.okFile', '$.okBy', '$.okAt') WHERE id = ?").bind(why, me.email, at, s.id));
+    else stmts.push(env.DB.prepare("UPDATE work_docs SET data = json_remove(data, '$.redoWhy', '$.redoBy', '$.redoAt', '$.okFile', '$.okBy', '$.okAt') WHERE id = ?").bind(s.id));
+  }
+  if (v === "no") stmts.push(env.DB.prepare("INSERT INTO work_comments (doc_id, email, body, timecode, created_at) VALUES (?, ?, ?, NULL, ?)").bind(d.id, me.email, `${name.charAt(0).toUpperCase()}${name.slice(1)}: ${why}`, at));
+  if (v) stmts.push(log(env, me.email, d.id, v === "yes" ? `approved ${name} of "${titleOf(e.data)}"` : `asked for changes on ${name} of "${titleOf(e.data)}": ${why.slice(0, 300)}`));
+  await env.DB.batch([...stmts, bump(env)]);
+  return { ok: true, n: (v ? clips : picks).length };
 }

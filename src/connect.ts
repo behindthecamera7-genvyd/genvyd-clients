@@ -298,7 +298,7 @@ const TOOLS: Record<string, Tool> = {
     async run(env, _me, a) {
       const e = await need(env, a.episode_id, "episode"), all = await rows(env, "episode_id = ? ORDER BY created_at", e.id), cast = new Map((await rows(env, "kind = 'character'")).map((c) => [c.id, titleOf(c.data)])), of = (k: string) => all.filter((d) => d.kind === k), who = await names(env);
       const script = of("line").length ? scriptText(of("line"), cast) : String(e.data.script || "");
-      return `# ${head(e)}\nStage: ${e.data.stage || "Idea"}\n${part("Pitch", e.data.pitch)}\n## Script\n${script || "None yet."}\n\n## Storyboard\n${of("shot").filter((s) => !s.data.aside).sort(byOrd).map((s, i) => `${i + 1}. [id ${s.id}] ${s.data.what || ""}${s.data.line ? ` | Line: ${s.data.line}` : ""}${s.data.secs ? ` | ${s.data.secs} seconds` : ""}${s.data.file ? ` | picture id ${s.data.file}` : " | needs a picture or clip"}${s.data.maker && s.data.status === "Making it" && Number(s.data.makerAt) > now() - CLAIM_FOR ? ` | ${who(s.data.maker)} is making this now` : ""}${s.data.prompt ? `\n   Prompt: ${s.data.prompt}` : ""}`).join("\n") || "No shots yet."}\n\n## Files\n${of("file").map((f) => `- ${head(f)}, ${f.data.type || "file"}`).join("\n") || "None."}\n${await said(env, e.id)}\n## Wireframe\n${e.data.wire || "None yet."}`;
+      return `# ${head(e)}\nStage: ${e.data.stage || "Idea"}\n${part("Pitch", e.data.pitch)}\n## Script\n${script || "None yet."}\n\n## Storyboard\n${of("shot").filter((s) => !s.data.aside).sort(byOrd).map((s, i) => `${i + 1}. [id ${s.id}] ${s.data.what || ""}${s.data.line ? ` | Line: ${s.data.line}` : ""}${s.data.secs ? ` | ${s.data.secs} seconds` : ""}${s.data.file ? ` | picture id ${s.data.file}` : " | needs a picture or clip"}${s.data.redoWhy ? ` | CHANGE ASKED by ${who(s.data.redoBy)}: ${s.data.redoWhy}` : s.data.okFile && s.data.okFile === s.data.file ? " | approved" : ""}${s.data.maker && s.data.status === "Making it" && Number(s.data.makerAt) > now() - CLAIM_FOR ? ` | ${who(s.data.maker)} is making this now` : ""}${s.data.prompt ? `\n   Prompt: ${s.data.prompt}` : ""}`).join("\n") || "No shots yet."}\n\n## Files\n${of("file").map((f) => `- ${head(f)}, ${f.data.type || "file"}`).join("\n") || "None."}\n${await said(env, e.id)}\n## Wireframe\n${e.data.wire || "None yet."}`;
     },
   },
   get_character: {
@@ -364,7 +364,7 @@ const TOOLS: Record<string, Tool> = {
     run: (env, me, a) => report(env, me, a),
   },
   next_step: {
-    title: "What to do next on an episode", description: "The one next job that takes an episode closer to finished: script, storyboard, wireframe, a clip, or the cut. Or who it is waiting for. It also names the agent for the job: give each job to a fresh agent with that brief. Do what it says, then call it again.", props: { episode_id: S("Episode id from overview") }, need: ["episode_id"],
+    title: "What to do next on an episode", description: "The one next job that takes an episode closer to finished: script, storyboard, wireframe, a start picture, a clip, or the cut. Or who it is waiting for. It also names the agent for the job: give each job to a fresh agent with that brief. Do what it says, then call it again.", props: { episode_id: S("Episode id from overview") }, need: ["episode_id"],
     run: (env, me, a) => nextStep(env, me, str(a.episode_id, 48), (f) => linkFor(env, f.id)),
   },
   start_episode: {
@@ -382,7 +382,7 @@ const TOOLS: Record<string, Tool> = {
     },
   },
   start_take: {
-    title: "Set credits aside for a clip", description: "Call this right before making a paid clip for an approved episode, with the real price. It checks the person's approval and spending limit. If it says no, do not make the clip.", write: true, need: ["credits"], props: { shot_id: S("Shot id from next_step"), episode_id: S("Only for a picture of a place"), place: S("Only for a picture of a place: its name, exactly as next_step gave it"), credits: { type: "number", description: "The real price from Higgsfield's cost estimate, right now" } },
+    title: "Set credits aside for a picture or clip", description: "Call this right before making a start picture or a clip for an approved episode, with the real price (0 if it is free). It checks the person's approval and spending limit. If it says no, do not make it.", write: true, need: ["credits"], props: { shot_id: S("Shot id from next_step"), frame: { type: "boolean", description: "true when this is the start picture of the shot, not its clip" }, episode_id: S("Only for a picture of a place"), place: S("Only for a picture of a place: its name, exactly as next_step gave it"), credits: { type: "number", description: "The real price from Higgsfield's cost estimate, right now" } },
     run: (env, me, a) => startTake(env, me, a),
   },
   finish_take: {
