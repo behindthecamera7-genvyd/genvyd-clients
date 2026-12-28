@@ -452,7 +452,7 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   hand, each a page of its own), `#character-<id>`, plus `#chat`, `#todo`, `#know`, `#people`. Old links (`#ideas`, `#files`, `#together`,
   `/talk`, `/watch`) still open. New things take their show and episode from the page you are on (`ctx()`). Shots and files open in a window
   you can page through (`pager()`); the browser Back button closes windows (`history.state.dlg`; navigate with `go()`,
-  never by setting `location.hash` from inside a window). Uploads run in the corner (`#tray`) while you keep working.
+  never by setting `location.hash` from inside a window). Uploads run in the corner (`#tray`) while you keep working. Clips Claude saved have no small picture, so the page makes one for up to three at a time after a sync (`fillThumbs()`, `POST thumb/:id`, only when there is none).
   `draw()` rebuilds the page and reuses pictures already on screen. Search everything: `/` or Cmd+K (`finder()`).
 - Home (`pages.home`) is built around what needs this person: `need` is a ranked list (a plan waiting for their OK, test clips to watch, a
   stuck shot, a cut they have not answered, ideas to pick, to-dos). The first is the one big card with one button, the rest are rows under
@@ -460,7 +460,7 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   other and What's new are on More (`pages.more`). Lists fold their filters and sorting into "Filter and sort" (`listTools()`).
 - The episode page (`episodePage()`): the six steps as pills (`sixPills()`, `SIXP`; `data.stage` is only used for Done now), what to watch
   (the finished video, else the wireframe, else the pitch), `panel()` with the one button that moves it on, rows into the tools, and Notes
-  (the episode's comments and to-dos together). `okSheet()` is the only place credits get approved.
+  (the episode's comments and to-dos together). `okSheet()` and `limitSheet()` are the only places credits get approved. The first page names the test and its price (`canTest()`, "Test 3 shots first"), the counter counts test clips in a test, and the clips that are in show in the panel (`sofar()`, `madeClips()`). When what is left of the limit is less than the next clip costs (`nextCost()`), the panel says "The limit is used up" with one button, Raise the limit; `limitSheet()` sends the same `only` again with a new cap, so a test stays a test. After Stop, a test that was begun can be finished (`testOpen()`).
 - Storyboard (`storyboard()`, route tab still `shots`): `boardDrag()` is pointer based so it works with a finger (hold,
   then move). Drag shots to reorder, pictures from the tray onto a frame (sets `file`) or between frames (new shot), shots
   into Set aside (`data.aside`, left out of `shots()`). `change()` keeps an Undo stack for the open episode. Order is

@@ -92,7 +92,7 @@ export async function approveRun(env: WorkEnv, me: Member, d: Doc, b: Data): Pro
 /** What is stopping the paid part right now, in words Claude can pass on. Empty when it may go on. */
 function blocked(e: View, list: View[], me: Member): string {
   const r = runOf(e);
-  if (!r || !r.on) return `${r ? "The clips were stopped" : "The plan is not approved yet"}. Only a person can approve it: on the episode in the Workhouse, with "OK, make it" and a spending limit.`;
+  if (!r || !r.on) return `${r ? "The clips were stopped" : "The plan is not approved yet"}. Only a person can approve it: on the episode in the Workhouse, with the orange button there and a spending limit.`;
   if (r.by !== me.email) return "Someone else approved this one, for their own credits. This person has to approve it themselves in the Workhouse, with their own limit.";
   if (r.sig !== planSig(e, list)) return "The wireframe or the shots changed after it was approved. It has to be approved again in the Workhouse.";
   return "";

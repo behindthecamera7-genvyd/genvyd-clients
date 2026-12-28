@@ -121,6 +121,7 @@
       if (!d.same) for (const [id, x] of fresh) { if (doc(id)) { if (!made.has(id)) fresh.delete(id); } else S.docs.push(x); }
       stackMap = null; head();
       if (!d.same) { if (first || force || (!typing() && !wirePlaying())) draw(); else stale = true; }
+      fillThumbs();
     } finally { busy = false; }
   }
   let stale = false, dragging = false, reading = null;
@@ -402,8 +403,9 @@
   /** A small JPEG so lists load fast on a phone. */
   async function makeThumb(blobOrUrl, mime) {
     const url = typeof blobOrUrl === "string" ? blobOrUrl : URL.createObjectURL(blobOrUrl);
+    let el;
     try {
-      let el, w, hh;
+      let w, hh;
       if (/^image/.test(mime)) { el = new Image(); el.src = url; await el.decode(); w = el.naturalWidth; hh = el.naturalHeight; }
       else if (/^video/.test(mime)) {
         el = document.createElement("video"); el.muted = true; el.playsInline = true; el.preload = "auto"; el.src = url;
@@ -414,7 +416,13 @@
       c.width = Math.round(w * k); c.height = Math.round(hh * k);
       const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(el, 0, 0, c.width, c.height);
       return await new Promise((r) => c.toBlob(r, "image/jpeg", 0.82));
-    } catch { return null; } finally { if (typeof blobOrUrl !== "string") URL.revokeObjectURL(url); }
+    } catch { return null; } finally { if (el && el.tagName === "VIDEO") { el.removeAttribute("src"); el.load(); } if (typeof blobOrUrl !== "string") URL.revokeObjectURL(url); }
+  }
+  /** Clips that Claude saved have no small picture yet. Make one here, a few at a time, so their tiles are not blank. */
+  async function fillThumbs() {
+    const me = fillThumbs; me.tried ||= new Set();
+    if (me.busy || !S.me) return; me.busy = true;
+    try { for (const f of files((f) => isVid(f) && !f.data.thumb && !me.tried.has(f.id) && (f.data.size || 0) < 300e6).slice(0, 3)) { me.tried.add(f.id); await sendThumb(f.id, await makeThumb(src(f), f.data.mime)); } } catch {} finally { me.busy = false; }
   }
   const sendThumb = async (id, t) => { if (t) await fetch(`/api/work/thumb/${id}`, { method: "POST", body: t }).catch(() => {}); };
   const sendPart = (id, n, blob, tick) => new Promise((ok, no) => {
@@ -814,6 +822,14 @@
   /** A test is an OK for a few shots only, so the look can be judged before the whole episode is paid for. */
   const testIds = (e) => (Array.isArray(e.data.run?.only) ? e.data.run.only.filter((id) => shots(e.id).some((s) => s.id === id)) : []);
   const testDone = (e) => { const r = e.data.run, l = testIds(e); return !!r && r.on && !r.stale && l.length > 0 && l.every((id) => isClip(doc(id))) && shots(e.id).some((s) => !isClip(s)); };
+  /** The test shots that still have no clip, and whether a test can still be offered: nothing is made yet, or a test was begun and is not finished. */
+  const testOpen = (e) => testIds(e).filter((id) => !isClip(doc(id)));
+  const canTest = (e) => { const all = shots(e.id); return all.filter((s) => !isClip(s)).length > 3 && (!all.some(isClip) || testOpen(e).length > 0); };
+  /** The shots an OK covers (the test shots in a test, else all of them): the ones still to make, what the cheapest costs, and the clips that are in. */
+  const okShots = (e) => { const t = testIds(e), all = shots(e.id); return t.length ? all.filter((s) => t.includes(s.id)) : all; };
+  const openShots = (e) => okShots(e).filter((s) => !isClip(s));
+  const nextCost = (e) => { const l = openShots(e); return l.length ? round(Math.min(...l.map(shotSecs)) * rateOf(e)) : 0; };
+  const madeClips = (e) => okShots(e).filter(isClip).map((s) => doc(s.data.file)).filter(Boolean);
   const jobOn = (e) => (S.jobs || []).find((j) => j.about === e.id && openJob(j.email)?.id === j.id);
   /** Three shots that say the most about the look: the one who talks most up close, two together, and one more face. */
   function testPicks(e) {
@@ -837,7 +853,7 @@
     if (jobOn(e)) return "Claude is working on it";
     if (at === 6) return "The cut is in";
     if (at === 3) return r?.stale ? "The plan changed. It needs an OK again" : "Step 4 of 6. Waiting for an OK";
-    if (at === 4) return testDone(e) ? "The test clips are in" : testIds(e).length ? `Testing ${count(testIds(e).length, "shot")}` : `Step 5 of 6. ${l.filter(isClip).length} of ${l.length} clips made`;
+    if (at === 4) return testDone(e) ? "The test clips are in" : testIds(e).length ? `Test: ${testIds(e).length - testOpen(e).length} of ${count(testIds(e).length, "clip")} made` : `Step 5 of 6. ${l.filter(isClip).length} of ${l.length} clips made`;
     return ["Step 1 of 6. Needs a script", "Step 2 of 6. Needs a storyboard", "Step 3 of 6. Needs a rough cartoon", "", "", "Step 6 of 6. Ready to put together"][at];
   }
   /** One press starts the person's own Claude on a job. Until that is set up, it opens their Claude with the request typed in. */
@@ -855,20 +871,20 @@
   }
   /** The one place credits get approved: a few test shots first or the whole episode, always with a limit. */
   function okSheet(e, rest) {
-    const all = shots(e.id), left = all.filter((s) => !isClip(s)), used = usedOn(e), canTest = !rest && !all.some(isClip) && left.length > 3;
-    let mode = canTest ? "test" : "all", picks = canTest ? testPicks(e) : [], choosing = false, typed = null;
-    const body = h("div", { class: "stack oksheet" }), mine = () => (mode === "test" ? all.filter((s) => picks.includes(s.id)) : left);
+    const all = shots(e.id), left = all.filter((s) => !isClip(s)), used = usedOn(e), going = testOpen(e).length > 0, okTest = !rest && canTest(e);
+    let mode = okTest ? "test" : "all", picks = okTest ? (going ? testIds(e) : testPicks(e)) : [], choosing = false, typed = null;
+    const body = h("div", { class: "stack oksheet" }), tl = () => all.filter((s) => picks.includes(s.id) && !isClip(s)), mine = () => (mode === "test" ? tl() : left);
     const guess = () => Math.max(1, mode === "test" ? Math.ceil((costOf(e, mine()) * 1.15) / 5) * 5 : Math.ceil(costOf(e, mine()) * 1.3)) + Math.ceil(used);
     const say = (l) => { const x = l.map((s) => all.indexOf(s) + 1); return x.length > 1 ? `Shots ${x.slice(0, -1).join(", ")} and ${x[x.length - 1]}` : x.length ? `Shot ${x[0]}` : "No shots picked"; };
     const paint = () => {
       const dl = d && $(".dlg", d), y = [d?.scrollTop, dl?.scrollTop, $(".picklist", body)?.scrollTop];
-      const label = () => `${mode === "test" ? "Start the test" : rest || used ? "Make the rest" : "Start the episode"}, up to ${typed ?? guess()} credits`;
+      const label = () => `${mode === "test" ? (going ? "Finish the test" : "Start the test") : rest || used ? "Make the rest" : "Start the episode"}, up to ${typed ?? guess()} credits`;
       const choice = (k, head, sub) => h("button", { type: "button", class: "choice", "aria-pressed": String(mode === k), onclick: () => { mode = k; typed = null; choosing = false; paint(); } }, h("strong", {}, head), h("span", { class: "sm muted" }, sub));
       const num = h("input", { type: "number", min: "1", max: "20000", step: "1", inputmode: "numeric", "aria-label": "The most credits it may use", value: String(typed ?? guess()), oninput: () => { typed = Math.max(0, Math.floor(Number(num.value)) || 0); go1.textContent = label(); } });
       const bump = (n) => () => { typed = Math.min(20000, Math.max(Math.ceil(used) + 1, (typed ?? guess()) + n)); paint(); };
       const go1 = h("button", { type: "button", class: "btn hot big", onclick: guard(async () => {
         const cap = typed ?? guess();
-        if (mode === "test" && !picks.length) return toast("Pick at least one shot for the test.");
+        if (mode === "test" && !mine().length) return toast("Pick at least one shot for the test.");
         if (!(cap > used)) return toast(`The limit has to be more than the ${used} already used.`);
         go1.disabled = true;
         try { await flush(); await api(`doc/${e.id}/run`, { v: "go", cap, ...(mode === "test" ? { only: picks } : {}) }); } finally { go1.disabled = false; }
@@ -881,7 +897,7 @@
       } }), h("span", {}, `${all.indexOf(s) + 1}. ${s.data.what || "Shot"} (${shotSecs(s)}s)`))));
       const secs = left.reduce((n, s) => n + shotSecs(s), 0), whole = `${left.length === all.length ? "All " : "The other "}${count(left.length, "shot")}, ${clock(secs)}. About ${costOf(e, left)} credits if every shot works first time.`;
       body.replaceChildren(...[
-        canTest ? h("div", { class: "stack", role: "group", "aria-label": "How much to make" }, choice("test", `Test ${count(picks.length, "shot")} first`, `${say(all.filter((s) => picks.includes(s.id)))}. About ${costOf(e, all.filter((s) => picks.includes(s.id)))} credits. See the real look before paying for the rest.`), choice("all", "Make the whole episode", whole)) : h("p", {}, whole + (used ? ` ${used} used so far.` : "")),
+        okTest ? h("div", { class: "stack", role: "group", "aria-label": "How much to make" }, going ? choice("test", "Finish the test", `${say(tl())} still to make. About ${costOf(e, tl())} credits if each works first time.`) : choice("test", `Test ${count(tl().length, "shot")} first`, `${say(tl())}. About ${costOf(e, tl())} credits. See the real look before paying for the rest.`), choice("all", going || used ? "Make all the rest" : "Make the whole episode", whole)) : h("p", {}, whole + (used ? ` ${used} used so far.` : "")),
         mode === "test" && (choosing ? list : h("div", {}, h("button", { type: "button", class: "link", onclick: () => { choosing = true; paint(); } }, "Change the shots"))),
         h("div", { class: "limit" }, h("div", { class: "grow" }, h("strong", {}, "The most it may spend"), h("p", { class: "sm muted" }, used ? `Retakes count too, and so do the ${used} already used.` : "Retakes and place pictures count too.")), h("div", { class: "row nowrap" }, btn("\u2212", bump(-5), "sq", { "aria-label": "Lower the limit" }), num, btn("+", bump(5), "sq", { "aria-label": "Raise the limit" }))),
         go1, h("p", { class: "sm muted" }, "Claude stops at the limit and you can stop it sooner. Three bad tries at one shot and it asks you."),
@@ -891,25 +907,56 @@
     let d = null; paint();
     d = modal(`OK to make "${title(e)}"?`, body, { light: true });
   }
+  /** Change the limit of an OK that is already given, without stopping it. The same shots stay approved. */
+  function limitSheet(e) {
+    const r = e.data.run, t = testIds(e), open = openShots(e), used = usedOn(e), cost = costOf(e, open), nc = nextCost(e), least = Math.floor(used) + 1;
+    let cap = Math.max(r.cap, Math.ceil(used + cost * 1.5)), d = null;
+    const body = h("div", { class: "stack oksheet" });
+    const canGo = () => open.length > 0 && cap - used >= nc && !!S.start && !openJob();
+    const label = () => (cap > r.cap ? `Raise the limit to ${cap}` : cap < r.cap ? `Lower the limit to ${cap}` : `Keep the limit at ${cap}`) + (canGo() ? " and keep going" : "");
+    const room = () => (cap > used ? `${round(cap - used)} left to spend at this limit.${nc ? ` Room for ${count(Math.floor((cap - used) / nc), "clip")}, retakes included.` : ""}` : `The limit has to be more than the ${used} already used.`);
+    const paint = () => {
+      const note = h("p", { class: "sm muted" }, room());
+      const num = h("input", { type: "number", min: String(least), max: "20000", step: "1", inputmode: "numeric", "aria-label": "The most credits it may use", value: String(cap), oninput: () => { cap = Math.max(0, Math.floor(Number(num.value)) || 0); go1.textContent = label(); note.textContent = room(); } });
+      const bump = (n) => () => { cap = Math.min(20000, Math.max(least, cap + n)); paint(); };
+      const go1 = h("button", { type: "button", class: "btn hot big", onclick: guard(async () => {
+        if (!(cap > used)) return toast(`The limit has to be more than the ${used} already used.`);
+        const go = canGo(); go1.disabled = true;
+        try { await flush(); await api(`doc/${e.id}/run`, { v: "go", cap, ...(t.length ? { only: t } : {}) }); } finally { go1.disabled = false; }
+        d.close(); await sync(true);
+        if (go) await startHere("Use my Workhouse connector. " + engineAsk(e) + ` I approved up to ${cap} credits.`, e.id); else toast(`The limit is now ${cap} credits.`);
+      }) }, label());
+      body.replaceChildren(
+        h("p", {}, `${used} of ${r.cap} credits are used. ` + (open.length ? `${count(open.length, t.length ? "test shot" : "shot")} still to make, about ${cost} credits if each works first time.` : "Every clip is made.")),
+        h("div", { class: "limit" }, h("div", { class: "grow" }, h("strong", {}, "The most it may spend"), note), h("div", { class: "row nowrap" }, btn("\u2212", bump(-5), "sq", { "aria-label": "Lower the limit" }), num, btn("+", bump(5), "sq", { "aria-label": "Raise the limit" }))),
+        go1, h("p", { class: "sm muted" }, "The same shots stay approved, and Claude still stops at the limit."));
+    };
+    paint();
+    d = modal(`The limit for "${title(e)}"`, body, { light: true });
+  }
   /** What is next on an episode, with the one button that moves it on. */
   function panel(e) {
-    const at = engineAt(e), l = shots(e.id), r = e.data.run, used = usedOn(e), made = l.filter(isClip).length, job = jobOn(e), mine = r?.by === S.me.email;
+    const at = engineAt(e), l = shots(e.id), r = e.data.run, used = usedOn(e), made = l.filter(isClip).length, job = jobOn(e), mine = r?.by === S.me.email, tests = testIds(e);
     const box = (t, ok, ...kids) => h("section", { class: "panel", "aria-label": "What is next" }, h("p", { class: "eyebrow" + (ok ? " ok" : "") }, t), kids);
     const stat = (n, t) => h("div", {}, h("b", {}, String(n)), h("span", {}, t));
-    const meter = () => r && h("div", { class: "stack meter" }, h("div", { class: "bar", role: "img", "aria-label": `${used} of ${r.cap} credits used` }, h("i", { css: { width: Math.min(100, (used / r.cap) * 100) + "%" } })), h("div", { class: "row end sm" }, h("span", {}, `${made} of ${l.length} clips made`), h("span", {}, `${used} of ${r.cap} credits used`)));
+    const meter = () => r && h("div", { class: "stack meter" }, h("div", { class: "bar", role: "img", "aria-label": `${used} of ${r.cap} credits used` }, h("i", { css: { width: Math.min(100, (used / r.cap) * 100) + "%" } })), h("div", { class: "row end sm" }, h("span", {}, tests.length ? `${tests.length - testOpen(e).length} of ${count(tests.length, "test clip")} made` : `${made} of ${l.length} clips made`), h("span", {}, `${used} of ${r.cap} credits used`)));
+    /** The real clips that are in, right on the episode, so nobody has to go looking for them. */
+    const sofar = () => { const c = madeClips(e); if (!c.length) return null; const show = tests.length ? c : [...c].sort((a, b) => a.created_at - b.created_at).slice(-3); return h("div", { class: "stack sofar" }, h("strong", { class: "sm" }, tests.length ? (c.length === 1 ? "The test clip so far" : "The test clips so far") : "The newest clips"), grid(show, null, true), c.length > show.length && h("a", { class: "sm", href: `#episode-${e.id}/shots` }, `See all ${c.length} in the storyboard`)); };
     const away = () => !S.start && h("p", { class: "sm muted" }, "This opens your Claude in a new tab. ", h("a", { href: "#people" }, "Set it up to start from here."));
     const changes = () => btn("Ask for changes", toNotes, "wide");
     const stop = () => btn("Stop the clips", guard(async () => { await api(`doc/${e.id}/run`, { v: "stop" }); await sync(true); }), "wide");
     if (e.data.stage === "Done") return box("FINISHED", 1, h("p", { class: "lead" }, "This one is done."));
-    if (job) return box("CLAUDE IS ON IT", 1, h("p", { class: "lead" }, job.said || "Working on it"), at >= 4 && meter(), h("p", { class: "sm muted" }, "You can close this. Home will say when there is something to look at."), at === 4 && mine && stop());
+    if (job) return box("CLAUDE IS ON IT", 1, h("p", { class: "lead" }, job.said || "Working on it"), at >= 4 && meter(), at === 4 && sofar(), h("p", { class: "sm muted" }, "You can close this. Home will say when there is something to look at."), at === 4 && mine && stop());
     if (at < 3) return box(`STEP ${at + 1} OF 6`, 0, h("p", { class: "lead" }, ["Claude can write the script from the pitch.", "The script is in. Claude can split it into shots.", "The shots are in. Claude can make the rough cartoon."][at]), startBtn(["Write the script", "Make the storyboard", "Make the rough cartoon"][at], engineAsk(e), e.id), away(), at === 0 && h("a", { class: "btn wide", href: `#episode-${e.id}/script` }, "I'll write it myself"));
-    if (at === 3) return box("WAITING FOR YOUR OK", 0, h("p", { class: "lead" }, r?.stale ? "The plan changed after it was approved, so it needs an OK again." : r ? "The clips were stopped. Say go to carry on." : "Watch it. If the story works, say go and Claude makes the real clips."),
-      h("div", { class: "stats" }, stat(l.length, l.length === 1 ? "shot" : "shots"), stat(costOf(e, l.filter((s) => !isClip(s))), "credits, no retakes"), used ? stat(used, "used so far") : null),
-      btn("OK, make it", () => okSheet(e), "hot big"), changes(), h("p", { class: "sm muted" }, "Nothing is spent until you set a limit on the next screen."));
+    if (at === 3) { const left = l.filter((x) => !isClip(x)), test = canTest(e), going = testOpen(e).length > 0, ids = test ? (going ? testOpen(e) : testPicks(e)) : [], ts = l.filter((x) => ids.includes(x.id)), n = ts.length;
+      return box("WAITING FOR YOUR OK", 0, h("p", { class: "lead" }, r?.stale ? "The plan changed after it was approved, so it needs an OK again." : r ? "The clips were stopped. Say go to carry on." : test ? `Watch it. If the story works, test ${count(n, "shot")} first to see the real look.` : "Watch it. If the story works, say go and Claude makes the real clips."),
+        h("div", { class: "stats" }, stat(l.length, l.length === 1 ? "shot" : "shots"), test ? stat(costOf(e, ts), going ? "credits to finish the test" : `credits, ${n} shot test`) : null, stat(costOf(e, left), test ? "credits, whole episode" : "credits, no retakes"), used ? stat(used, "used so far") : null),
+        sofar(),
+        btn(test ? (going ? "Finish the test" : `Test ${count(n, "shot")} first`) : "OK, make it", () => okSheet(e), "hot big"), changes(), h("p", { class: "sm muted" }, test ? "Nothing is spent until you set a limit on the next screen. You can pick the whole episode there instead." : "Nothing is spent until you set a limit on the next screen.")); }
     if (at === 4 && testDone(e)) return box("THE TEST IS IN", 1, h("p", { class: "lead" }, `Watch the ${count(testIds(e).length, "test clip")}. If you like the look, make the rest.`), grid(testIds(e).map((id) => doc(doc(id).data.file)).filter(Boolean), null, true), meter(), btn("Make the rest", () => okSheet(e, true), "hot big"), changes());
-    if (at === 4) { const bad = takesFor(e.id).filter((x) => x.status === "bad"), test = testIds(e).length;
-      return box(test ? "THE TEST IS APPROVED" : "THE CLIPS ARE APPROVED", 1, h("p", { class: "lead" }, !mine ? `${name(r.by)} approved this one with their own credits.` : made || used ? "Claude can carry on where it stopped." : test ? `Claude can make the ${count(test, "test shot")} now.` : "Claude can make the clips now."), meter(),
-        mine && startBtn(made || used ? "Keep going" : test ? "Start the test" : "Start the clips", engineAsk(e) + ` I approved up to ${r.cap} credits.`, e.id), mine && away(), stop(),
+    if (at === 4) { const bad = takesFor(e.id).filter((x) => x.status === "bad"), test = tests.length, nc = nextCost(e), short = nc > 0 && round(r.cap - used) < nc;
+      return box(short ? "THE LIMIT IS USED UP" : test ? "THE TEST IS APPROVED" : "THE CLIPS ARE APPROVED", short ? 0 : 1, h("p", { class: "lead" }, !mine ? `${name(r.by)} approved this one with their own credits.` : short ? `${used} of ${r.cap} credits are spent and the next clip costs about ${nc}. Raise the limit to carry on.` : made || used ? "Claude can carry on where it stopped." : test ? `Claude can make the ${count(test, "test shot")} now.` : "Claude can make the clips now."), meter(), sofar(),
+        mine && (short ? btn("Raise the limit", () => limitSheet(e), "hot big") : startBtn(made || used ? "Keep going" : test ? "Start the test" : "Start the clips", engineAsk(e) + ` I approved up to ${r.cap} credits.`, e.id)), mine && !short && away(), mine && !short && btn("Change the limit", () => limitSheet(e), "wide"), stop(),
         bad.length ? h("details", {}, h("summary", {}, `Tries that got thrown out (${bad.length})`), h("ul", { class: "sm" }, bad.slice(0, 6).map((x) => h("li", {}, `${x.what}: ${x.why}`)))) : null); }
     if (at === 5) return box("STEP 6 OF 6", 0, h("p", { class: "lead" }, "Every shot has its clip. Claude can put the cut together."), meter(), startBtn("Put the cut together", engineAsk(e), e.id), away());
     return box("THE CUT IS IN", 1, h("p", { class: "lead" }, "Watch it, then approve it or say what to change."), meter());
