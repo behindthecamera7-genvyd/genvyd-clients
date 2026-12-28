@@ -321,3 +321,10 @@ body.simple{--sidew:0px}body.simple #side,body.simple #tabs{display:none}body.si
 .okrow{align-items:end}.okrow .f{flex:1 1 170px;max-width:300px}
 .meter{gap:7px}.meter .bar{height:12px;border-radius:9px;background:var(--fill2);overflow:hidden}.meter .bar i{display:block;height:100%;background:var(--sun);border-radius:9px}
 @media(max-width:560px){.engine{padding:16px 14px}.six{grid-template-columns:repeat(3,1fr);gap:12px 6px}}
+
+/* your Claude, working in the background */
+.jobs{display:grid;gap:10px;margin-bottom:18px;max-width:940px}
+.job{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;border-radius:18px;padding:13px 18px;background:var(--fill2)}
+.job .grow{flex:1 1 220px;min-width:0}.job p{margin:3px 0 0;overflow-wrap:anywhere}
+.job.on strong::before{content:"";display:inline-block;width:11px;height:11px;border-radius:50%;background:var(--sun);margin-right:9px;animation:jobon 1.6s ease-in-out infinite}
+@keyframes jobon{50%{opacity:.25}}@media(prefers-reduced-motion:reduce){.job.on strong::before{animation:none}}

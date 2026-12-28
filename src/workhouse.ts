@@ -12,6 +12,7 @@
 
 import { connectPage } from "./connect";
 import { approveRun, markStale } from "./engine";
+import { canStart, recentJobs, startRoute } from "./start";
 
 export type WorkEnv = {
   /** The address people connect their Claude to, and its full origin when testing on this computer. */
@@ -300,6 +301,7 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
     return json({ ok: true });
   }
   if (seg[0] === "bulk") return bulk(env, email, b);
+  if (seg[0] === "start") return json(await startRoute(env, me, seg[1] || "", b));
 
   if (seg[0] === "doc" && !seg[1]) {
     const kind = str(b.kind, 20);
@@ -486,15 +488,17 @@ async function state(env: WorkEnv, url: URL, me: Member, admin: boolean): Promis
   const rev = (revR.results[0] as { n: number }).n;
   const base = { rev, now: now(), me: { email: me.email, name: me.name, alerts: !!me.alerts, admin, view: me.view || "" }, mail: !!(env.CLIENT_NOTIFY_FROM && env.RESEND_API_KEY), members: memR.results };
   if (rev === known) return json({ ...base, same: true });
-  const [docs, comments, votes, logs, takes] = await env.DB.batch([
+  const [docs, comments, votes, logs, takes, jobs, start] = await env.DB.batch([
     env.DB.prepare("SELECT * FROM work_docs WHERE deleted = 0 ORDER BY created_at"),
     env.DB.prepare("SELECT * FROM (SELECT * FROM work_comments ORDER BY id DESC LIMIT 3000) ORDER BY id"),
     env.DB.prepare("SELECT * FROM work_votes"),
     env.DB.prepare("SELECT * FROM work_log ORDER BY id DESC LIMIT 60"),
     env.DB.prepare("SELECT * FROM work_takes ORDER BY created_at DESC LIMIT 1000"),
+    recentJobs(env),
+    canStart(env, me.email),
   ]);
   const all = (docs.results as Doc[]).map(view); markStale(all);
-  return json({ ...base, docs: all.filter((d) => d.kind !== "note" || d.created_by === me.email || d.data.to === me.email), comments: comments.results, votes: votes.results, log: logs.results, takes: takes.results });
+  return json({ ...base, docs: all.filter((d) => d.kind !== "note" || d.created_by === me.email || d.data.to === me.email), comments: comments.results, votes: votes.results, log: logs.results, takes: takes.results, jobs: jobs.results, start: !!start.results.length });
 }
 
 /** "Check this out": a note to one person, with the thing it is about. It waits at the top of their Workhouse until they open it. */

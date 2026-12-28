@@ -13,6 +13,7 @@ import {
   type WorkEnv, type Doc, CLAIM_FOR, type Data, type Member, Fail, ID, KINDS, LABEL, TYPES, KIT_DIR,
   bulk, bump, claim, cleanData, importFile, extOf, getDoc, insert, link, log, media, nasHeaders, nasUrl, newId, now, readText, save, str, titleOf, view, picksOf, pickIdea } from "./workhouse";
 import { finishTake, nextStep, startTake } from "./engine";
+import { nextRequest, report } from "./start";
 
 const HOUR = 3600_000;
 const ACCESS_FOR = HOUR;
@@ -354,6 +355,14 @@ const TOOLS: Record<string, Tool> = {
       return t;
     },
   },
+  next_request: {
+    title: "What was asked for in the Workhouse", description: "For the saved task that a Workhouse button starts: the request the person just pressed. Call it once, first. If nothing is waiting, stop.", write: true, props: {},
+    run: (env, me) => nextRequest(env, me),
+  },
+  report: {
+    title: "Say how it is going", description: "Shows the person one short sentence in the Workhouse about a request from next_request. Use done: true when finished or when you need them. If it says the request was stopped, stop.", write: true, need: ["request_id", "text"], props: { request_id: S("From next_request"), text: S("One short, plain sentence"), done: { type: "boolean", description: "True at the end" }, worked: { type: "boolean", description: "False if it could not be done" } },
+    run: (env, me, a) => report(env, me, a),
+  },
   next_step: {
     title: "What to do next on an episode", description: "The one next job that takes an episode closer to finished: script, storyboard, wireframe, a clip, or the cut. Or who it is waiting for. Do what it says, then call it again.", props: { episode_id: S("Episode id from overview") }, need: ["episode_id"],
     run: (env, me, a) => nextStep(env, me, str(a.episode_id, 48), (f) => linkFor(env, f.id)),
@@ -373,8 +382,8 @@ const TOOLS: Record<string, Tool> = {
     },
   },
   start_take: {
-    title: "Set credits aside for a clip", description: "Call this right before making a paid clip for an approved episode, with the real price. It checks the person's approval and spending limit. If it says no, do not make the clip.", write: true, need: ["shot_id", "credits"], props: { shot_id: S("Shot id from next_step"), credits: { type: "number", description: "The real price from Higgsfield's cost estimate, right now" } },
-    run: (env, me, a) => startTake(env, me, a.shot_id, a.credits),
+    title: "Set credits aside for a clip", description: "Call this right before making a paid clip for an approved episode, with the real price. It checks the person's approval and spending limit. If it says no, do not make the clip.", write: true, need: ["credits"], props: { shot_id: S("Shot id from next_step"), episode_id: S("Only for a picture of a place"), place: S("Only for a picture of a place: its name, exactly as next_step gave it"), credits: { type: "number", description: "The real price from Higgsfield's cost estimate, right now" } },
+    run: (env, me, a) => startTake(env, me, a),
   },
   finish_take: {
     title: "Say how a clip came out", description: "Closes a try from start_take. good saves the clip on its shot. bad keeps what was wrong so the next try can fix it. failed means nothing was made or charged, and gives the credits back.", write: true, need: ["take_id", "result"],
@@ -393,10 +402,10 @@ const TOOLS: Record<string, Tool> = {
     },
   },
   change_shot: {
-    title: "Change one shot", description: "Changes what we see, the line, seconds, prompt or cast of one storyboard shot. Changing anything but the prompt or cast after the plan was approved means it has to be approved again.", write: true, need: ["shot_id"], props: { shot_id: S("Shot id"), what: S("What we see"), line: S("The line"), seconds: { type: "number", description: "How long" }, prompt: S("The full prompt"), cast: { type: "array", items: { type: "string" }, maxItems: 12, description: "Names of the characters in it" } },
+    title: "Change one shot", description: "Changes what we see, the line, seconds, prompt or cast of one storyboard shot. Changing anything but the prompt or cast after the plan was approved means it has to be approved again.", write: true, need: ["shot_id"], props: { shot_id: S("Shot id"), what: S("What we see"), line: S("The line"), seconds: { type: "number", description: "How long" }, prompt: S("The full prompt"), place: S("Where it is"), cast: { type: "array", items: { type: "string" }, maxItems: 12, description: "Names of the characters in it" } },
     async run(env, me, a) {
       const s = await need(env, a.shot_id, "shot"), set: Data = {};
-      for (const k of ["what", "line", "prompt"] as const) if (typeof a[k] === "string") set[k] = str(a[k], 20_000);
+      for (const k of ["what", "line", "prompt", "place"] as const) if (typeof a[k] === "string") set[k] = str(a[k], 20_000);
       if (a.seconds !== undefined) set.secs = Math.min(600, Math.max(1, Number(a.seconds) || 4));
       if (Array.isArray(a.cast)) set.cast = a.cast.map((n) => str(n, 60)).filter(Boolean).slice(0, 12);
       if (!Object.keys(set).length) throw new Fail(400, "Nothing to change.");
@@ -468,11 +477,11 @@ const TOOLS: Record<string, Tool> = {
   },
   save_shots: {
     title: "Add storyboard shots", description: "Adds shots to the end of an episode's storyboard, each with what we see, the line, seconds, who is in it and the image or video prompt. replace: true puts the old shots in the trash first, so ask before using it.", write: true, need: ["episode_id", "shots"],
-    props: { episode_id: S("Episode id"), replace: { type: "boolean", description: "Start the storyboard over (old shots go to the trash)" }, shots: { type: "array", maxItems: 100, items: { type: "object", required: ["what"], properties: { what: S("What we see"), line: S("The line that is spoken (optional)"), seconds: { type: "number", description: "How long" }, prompt: S("Prompt for the picture or clip (optional)"), cast: { type: "array", items: { type: "string" }, maxItems: 12, description: "Names of the characters in this shot, spelled like their Workhouse page" } } } } },
+    props: { episode_id: S("Episode id"), replace: { type: "boolean", description: "Start the storyboard over (old shots go to the trash)" }, shots: { type: "array", maxItems: 100, items: { type: "object", required: ["what"], properties: { what: S("What we see"), line: S("The line that is spoken (optional)"), seconds: { type: "number", description: "How long" }, prompt: S("Prompt for the picture or clip (optional)"), cast: { type: "array", items: { type: "string" }, maxItems: 12, description: "Names of the characters in this shot, spelled like their Workhouse page" }, place: S("Where it is, the same words every time, such as the kitchen") } } } },
     async run(env, me, a) {
       const e = await need(env, a.episode_id, "episode"), old = await rows(env, "episode_id = ? AND kind = 'shot'", e.id);
       let ord = a.replace === true ? 0 : Math.max(0, ...old.map((l) => Number(l.data.ord) || 0));
-      const list = ((Array.isArray(a.shots) ? a.shots : []) as Args[]).slice(0, 100).filter((s) => str(s?.what)).map((s) => cleanData({ what: str(s.what, 2000), line: str(s.line, 2000), prompt: str(s.prompt, 20_000), secs: Math.min(600, Math.max(0, Number(s.seconds) || 4)), status: "To do", ord: ++ord, ...(Array.isArray(s.cast) ? { cast: s.cast.map((n) => str(n, 60)).filter(Boolean).slice(0, 12) } : {}) }));
+      const list = ((Array.isArray(a.shots) ? a.shots : []) as Args[]).slice(0, 100).filter((s) => str(s?.what)).map((s) => cleanData({ what: str(s.what, 2000), line: str(s.line, 2000), prompt: str(s.prompt, 20_000), secs: Math.min(600, Math.max(0, Number(s.seconds) || 4)), status: "To do", ord: ++ord, ...(str(s.place, 80) ? { place: str(s.place, 80) } : {}), ...(Array.isArray(s.cast) ? { cast: s.cast.map((n) => str(n, 60)).filter(Boolean).slice(0, 12) } : {}) }));
       if (!list.length) throw new Fail(400, "There are no shots in that.");
       if (a.replace === true && old.length) await env.DB.prepare("UPDATE work_docs SET deleted = 1, updated_by = ?, updated_at = ? WHERE episode_id = ? AND kind = 'shot' AND deleted = 0").bind(me.email, now(), e.id).run();
       for (let i = 0; i < list.length; i += 25) await env.DB.batch(list.slice(i, i + 25).map((data) => insert(env, me.email, { id: newId(), kind: "shot", show_id: e.show_id, episode_id: e.id, deleted: 0, data })));

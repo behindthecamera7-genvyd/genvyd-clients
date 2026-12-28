@@ -13,7 +13,7 @@ Client review portal for Genvyd. Separate from the marketing site (`genvyd-websi
   token, so only the Worker can read it. The Worker proxies media with Range support.
 - `public/`: plain HTML, CSS, JS. No build step. Hash routing.
 - `migrations/`: D1 schema. `npm run deploy` applies migrations then deploys.
-  0002 campaigns, 0003 item_tags, 0004 notify_state, 0005 files/views/email_alerts, 0006 members.welcomed_at, 0007 hidden, 0008 copy_items/copy_campaigns, 0009 rebuilds item_status to allow the 'rejected' (No) status, 0010 copy_items.ad_path/source + copy_imports, 0011 file_ids/file_renames + comments.parent_id, 0012 copy_items.card, 0013 campaign_summaries + campaign_events (append only), 0014 campaign_summaries.covered, 0015 results_views, 0016 invoices + portal_settings, 0017 invoices.stripe_* + stripe_state, 0018 files.held/released_at/released_by, 0019 to 0023 Workhouse. All keep existing data.
+  0002 campaigns, 0003 item_tags, 0004 notify_state, 0005 files/views/email_alerts, 0006 members.welcomed_at, 0007 hidden, 0008 copy_items/copy_campaigns, 0009 rebuilds item_status to allow the 'rejected' (No) status, 0010 copy_items.ad_path/source + copy_imports, 0011 file_ids/file_renames + comments.parent_id, 0012 copy_items.card, 0013 campaign_summaries + campaign_events (append only), 0014 campaign_summaries.covered, 0015 results_views, 0016 invoices + portal_settings, 0017 invoices.stripe_* + stripe_state, 0018 files.held/released_at/released_by, 0019 to 0024 Workhouse. All keep existing data.
 
 ## Roles
 
@@ -519,6 +519,12 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   only), it covers that person's own credits, the cap is checked inside the INSERT, and `planSig()` (wireframe plus shots, not prompts) makes an approval lapse when
   the plan changes. Three bad tries at a shot and it asks a person; a new OK gives fresh tries. The clip tool is just words and a price (`data.clips`, `data.rate`).
   `data.element` on a character is its Higgsfield element id, good only in the account that made it.
+- Start here (`src/start.ts`, migration 0024): a button runs the person's own Claude in the background. Each person saves one task in their Claude account
+  with an API trigger and puts its Fire URL and token in People and settings (`startBox()`). `POST start/go` writes the request to `work_jobs`, then calls that URL;
+  the task reads it back with the connector's `next_request` and says how it goes with `report` (`jobBar()` shows it). The token is AES-GCM encrypted with a key made
+  from `MEDIA_CLIENT_SECRET`, never sent to the page, never in backups, and can only start that one task. One job per person at a time; no word for 30 minutes means it
+  went quiet. Stop also stops the spending on that episode. This is the only allowed way to use a Claude plan from here: never ask for a Claude login or key.
+- Places: each `data.place` in the shots (none = "the main place") gets one picture first, inside the same spending limit (a take with `place`).
 - `work_rev` goes up on every change; open pages poll `state?rev=` every 12 seconds.
 - This repo is public: never commit scripts, characters, pictures or people's emails here. Content is loaded
   with a starter pack file (`{ app: "workhouse-starter", docs, files, covers }`), safe to load twice.
