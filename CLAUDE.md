@@ -551,7 +551,7 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   picture (`setupOf()`, `setupPic()`; the picture's file carries `setup`), so `next_step` hands the second shot the same picture for free and the estimates count one picture
   per setup (`framesLeft()`). A change a person asked for always gets a picture of its own. Theme: the editor's job starts with the show's theme when there is one
   (`themeOf()`: a file saved as an intro, or the finished video of an intro episode in that show), so it is made once.
-- The crew (`#crew`, `crewPage()`; migration 0025 `work_turns`): the eight agents of the engine as cards (`CREW` on the page, `ROLES` in engine.ts), who is working now, and what
+- The crew (`#crew`, `crewPage()`; migration 0025 `work_turns`): the agents of the engine as cards (`CREW` on the page, `ROLES` in engine.ts), who is working now, and what
   each one made. `work_turns` is a diary only: `takeTurn()` writes a row when `next_step` hands out a job or `start_take` starts a try, `endTurn()` closes it when the work is
   saved (`save_script`, `save_shots`, `save_wireframe`, `save_cut`, `finish_take`, which also writes the checker's own line with the reason). Nothing reads it to decide anything
   and a failed write never stops a job. `own` says who really did it, as Claude reports with `done_by` / `checked_by`: 2 the saved agent (`SAVED` names: script-writer,
@@ -569,6 +569,14 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   (a Higgsfield element in whose account, their picture, or nothing), names with no page first (Add a page, Not a character = `data.notCast`). On an approved episode a person can
   ask for the designer there (`POST doc/:id/cast` {v: go / ""}; `castAskBy`, `castAskAt` are server only): only then does `next_step` hand out the pages job on an approved plan,
   and the pictures stay inside the limit that is already approved. "A and B" in a script or cast name counts as two people.
+  Other names: `data.aka` on a character ("Also called", commas) counts wherever a name is matched (`isChar()` in engine.ts, `isNamed()` on the page): script lines, a shot's `cast`,
+  the new-character check. Elements for each person: a Higgsfield element only works in the account that made it, so `data.els` is a map of email to element id and `data.elsNo`
+  marks who could not make one (both server only, written by `save_character` with `character_id` and `element`; `elOf()`; the old `element` / `elementBy` still read). In step 5,
+  before anything is drawn, `next_step` hands the designer one free job listing everyone in the shots still to make who has a picture and no element in this person's Higgsfield.
+  Voices first: `data.voiceFile` on a character is its approved voice sample (an audio file), `voiceSay` the words a voice prompt starts with, `quiet` = never talks (sounds go in at
+  the edit). A shot whose line has a speaker with a sample (`speakers()`, names in front of the lines) gets its voices made before its clip: a take keyed `voice:<shot id>`
+  (`start_take` with `voice: true`, `VOICE_COST` in the estimates, saved as an audio file and as the shot's `data.voice`), by the voice actor (`ROLES.voice`, saved agent voice-actor,
+  no checker because nobody can hear). The clip job then passes that audio and no voice words. The step pills on the episode page are links now, with Characters among them (`sixPills()`).
   The checker's bar (`BAR`): bad only for what a viewer would notice; small background things are notes, passed on through `finish_take` `why` on a good try.
 - Start here (`src/start.ts`, migration 0024): a button runs the person's own Claude in the background. Each person saves one task in their Claude account
   with an API trigger and puts its Fire URL and token in People and settings (`startBox()`). `POST start/go` writes the request to `work_jobs`, then calls that URL;

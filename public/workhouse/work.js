@@ -831,11 +831,25 @@
   const shotCost = (e, s) => round(shotSecs(s) * rateOf(e) + (hasPic(s) || setupPic(e, setupKey(s)) ? 0 : FRAME));
   // New characters: made by Claude for an episode, held back until a person approves the look.
   const flatName = (n) => String(n ?? "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim().replace(/^the /, "");
-  const inShot = (c, s) => (Array.isArray(s.data.cast) ? s.data.cast : []).some((n) => n === c.id || (flatName(n) && flatName(n) === flatName(title(c))));
+  const akaOf = (c) => String(c.data.aka || "").split(/[,;\n]/).map(flatName).filter(Boolean);
+  const isNamed = (c, n) => n === c.id || (!!flatName(n) && (flatName(n) === flatName(title(c)) || akaOf(c).includes(flatName(n))));
+  const inShot = (c, s) => (Array.isArray(s.data.cast) ? s.data.cast : []).some((n) => isNamed(c, n));
+  // A Higgsfield element only works in the account that made it, so each person has their own, made from the same pictures.
+  const elFor = (c, email) => { const m = c.data.els; return (m && typeof m === "object" && typeof m[email] === "string" && m[email]) || (c.data.element && c.data.elementBy === email ? c.data.element : ""); };
+  const elNames = (c, notMe) => S.members.filter((m) => elFor(c, m.email) && !(notMe && m.email === S.me.email)).map((m) => m.name);
+  const elNot = (c, email) => !!(c.data.elsNo && typeof c.data.elsNo === "object" && c.data.elsNo[email]);
+  const andList = (l) => (l.length < 2 ? l.join("") : l.slice(0, -1).join(", ") + " and " + l[l.length - 1]);
+  // Voices: a character's approved sample, and the audio made from it for a shot before its clip.
+  const VOICE = 2;
+  const sampleOf = (c) => { const f = doc(c.data.voiceFile); return f && isAud(f) ? f : null; };
+  const shotVoice = (s) => { const f = doc(s.data.voice); return f && isAud(f) ? f : null; };
+  const speakersOf = (s, chars) => { const line = String(s.data.line || ""); if (!line.trim()) return []; const names = [...line.matchAll(/^\s*([A-Za-z][A-Za-z .'-]{0,40}?)(?:\s*\([^)]*\))?\s*:/gm)].flatMap((m) => m[1].split(/\s*(?:,|&|\band\b)\s*/i)).filter(Boolean), cast = chars.filter((c) => inShot(c, s)); return names.length ? chars.filter((c) => names.some((n) => isNamed(c, n))) : cast.length === 1 ? cast : []; };
+  const wantsVoice = (s, chars) => speakersOf(s, chars).some((c) => sampleOf(c) && !c.data.quiet);
+  const voicesLeft = (e, l) => { const chars = by("character").filter((c) => !e.show_id || c.show_id === e.show_id); return l.filter((s) => !shotVoice(s) && wantsVoice(s, chars)).length; };
   const lookWait = (c) => !!c.data.newIn && !c.data.lookAt;
   const needsFace = (c) => !c.data.cover || (c.data.lookAskAt || 0) > (c.data.lookPicAt || 0);
   const newCast = (e) => by("character").filter((c) => c.data.newIn && (c.data.newIn === e.id || (lookWait(c) && shots(e.id).some((s) => inShot(c, s)))));
-  const costOf = (e, l) => { const left = placesLeft(e), pics = [...new Set(l.map((s) => s.data.place || "the main place"))].filter((p) => left.includes(p)).length, faces = newCast(e).filter((c) => lookWait(c) && needsFace(c) && l.some((s) => inShot(c, s))).length; return round(l.reduce((n, s) => n + shotSecs(s), 0) * rateOf(e) + framesLeft(e, l) * FRAME + pics * 2 + faces * 2); };
+  const costOf = (e, l) => { const left = placesLeft(e), pics = [...new Set(l.map((s) => s.data.place || "the main place"))].filter((p) => left.includes(p)).length, faces = newCast(e).filter((c) => lookWait(c) && needsFace(c) && l.some((s) => inShot(c, s))).length; return round(l.reduce((n, s) => n + shotSecs(s), 0) * rateOf(e) + framesLeft(e, l) * FRAME + pics * 2 + faces * 2 + voicesLeft(e, l) * VOICE); };
   /** How long the person wants the episode, in minutes of story. The theme comes on top. */
   const minsOf = (e) => { const m = Number(e.data.mins); return m >= 0.5 && m <= 60 ? m : 0; };
   const LENGTHS = [[2, "A short", "about 2 minutes"], [7, "One part", "about 7 minutes"], [10, "A full episode", "about 10 minutes"]];
@@ -888,7 +902,12 @@
     for (const s of l) { if (out.length >= Math.min(3, l.length)) break; if (!out.includes(s)) out.push(s); }
     return out.slice(0, 3).sort((a, b) => l.indexOf(a) - l.indexOf(b)).map((s) => s.id);
   }
-  const sixPills = (e) => { const fin = e.data.stage === "Done", at = fin ? 6 : engineAt(e); return h("ol", { class: "pills", "aria-label": at >= 6 ? "All six steps done" : `Step ${at + 1} of 6` }, SIXP.map((n, i) => h("li", { class: i < at ? "did" : i === at ? "here" : "", "aria-current": i === at ? "step" : null }, n, i < at && h("span", { class: "vh" }, " (done)")))); };
+  const hop = (sel, back) => () => { const n = $(sel); if (n) n.scrollIntoView({ behavior: "smooth", block: "start" }); else if (back) go(back); };
+  const sixPills = (e) => { const fin = e.data.stage === "Done", at = fin ? 6 : engineAt(e), base = "episode-" + e.id, cast = castIn(e);
+    const to = [["a", base + "/script"], ["a", base + "/shots"], ["a", base + "/wire"], ["b", ".panel"], ["b", ".parts", base + "/files"], ["b", ".stagebox", base + "/files"]];
+    const items = SIXP.map((n, i) => { const [k, x, back] = to[i], inner = [n, i < at && h("span", { class: "vh" }, " (done)")]; return h("li", { class: i < at ? "did" : i === at ? "here" : "", "aria-current": i === at ? "step" : null }, k === "a" ? h("a", { href: "#" + x }, inner) : h("button", { type: "button", onclick: hop(x, back) }, inner)); });
+    items.splice(1, 0, h("li", { class: "side" + (cast.odd.length ? " warn" : cast.got.length ? " did" : "") }, h("button", { type: "button", onclick: hop(".castsec", showHash(e.show_id, "characters")) }, "Characters", cast.odd.length ? h("span", { class: "vh" }, ` (${cast.odd.length} with no page)`) : null)));
+    return h("ol", { class: "pills go", "aria-label": at >= 6 ? "All six steps done" : `Step ${at + 1} of 6` }, items); };
   const sixBar = (e) => { const at = e.data.stage === "Done" ? 6 : engineAt(e); return h("span", { class: "sixbar", role: "img", "aria-label": at >= 6 ? "All six steps done" : `Step ${at + 1} of 6` }, SIXP.map((_, i) => h("i", { class: i < at ? "did" : i === at ? "here" : "" }))); };
   /** One line on where an episode stands. */
   function whereLine(e) {
@@ -1090,7 +1109,7 @@
   function castIn(e) {
     const chars = by("character").filter((c) => !e.show_id || c.show_id === e.show_id), skip = new Set([...NOT_CAST, ...(Array.isArray(e.data.notCast) ? e.data.notCast : []).map(flatName)]);
     const got = new Map(), odd = new Map();
-    const find = (n) => { const c = doc(String(n)); if (c?.kind === "character") return c; const f = flatName(n), same = chars.find((x) => flatName(title(x)) === f); if (same) return same; const word = chars.filter((x) => flatName(title(x)).split(" ").includes(f)); return word.length === 1 ? word[0] : word.length ? "many" : null; };
+    const find = (n) => { const c = doc(String(n)); if (c?.kind === "character") return c; const f = flatName(n), same = chars.find((x) => isNamed(x, n)); if (same) return same; const word = chars.filter((x) => flatName(title(x)).split(" ").includes(f)); return word.length === 1 ? word[0] : word.length ? "many" : null; };
     const split = (n) => (find(n) ? [n] : String(n).split(/\s*(?:,|&|\/|\band\b)\s*/i).map((x) => x.trim()).filter(Boolean));
     const see = (n, k, once) => { for (const part of split(n)) { const f = flatName(part); if (!f || skip.has(f)) continue; const c = find(part); if (c === "many") continue; const key = c ? c.id : "?" + f; if (once.has(key)) continue; once.add(key); const map = c ? got : odd, x = map.get(key) || (c ? { c, shots: 0, lines: 0 } : { name: nice(part), shots: 0, lines: 0 }); x[k]++; map.set(key, x); } };
     for (const l of linesOf(e.id)) if (l.data.t === "say" && (l.data.who || l.data.by)) see(l.data.who || l.data.by, "lines", new Set());
@@ -1106,24 +1125,25 @@
       return h("div", { class: "newchar" + (ready ? " ready" : "") }, h("a", { class: "ncpic", href: "#character-" + c.id, "aria-label": "Open " + title(c) }, p || h("span", { class: "muted sm" }, "No picture yet")),
         h("div", { class: "stack grow" }, h("div", { class: "row" }, h("a", { href: "#character-" + c.id }, h("strong", {}, title(c))), h("span", { class: "tchip" }, "New"), h("span", { class: "tchip " + (ok ? "ok" : ready ? "on" : "") }, ok ? `Look approved by ${name(c.data.lookBy)}` : ask ? "Change asked" : ready ? "Waiting for your eye" : "Not drawn yet")),
           c.data.prompt ? h("p", { class: "sm muted nclook" }, c.data.prompt) : null,
-          ok ? h("p", { class: "sm muted" }, c.data.element ? `Saved in Higgsfield as a character${c.data.elementBy ? ` (${name(c.data.elementBy)}'s account)` : ""}, so every shot uses the same one.` : c.data.elementNo ? "Could not be saved in Higgsfield as a character, so their picture is used as the reference." : "Next, Claude saves them in Higgsfield as a character, so every shot uses the same one.") : null,
+          ok ? h("p", { class: "sm muted" }, elNames(c).length ? `Saved in Higgsfield as a character (${andList(elNames(c))}'s account), so every shot uses the same one.` : elNot(c, S.me.email) ? "Could not be saved in Higgsfield as a character, so their picture is used as the reference." : "Next, Claude saves them in Higgsfield as a character, so every shot uses the same one.") : null,
           ask ? h("p", { class: "sm" }, `${name(c.data.lookAskBy)} asked: ${c.data.lookWhy}`) : null,
           !ok && !p ? h("p", { class: "sm muted" }, "The character designer makes their picture first, right after you approve the plan. Nothing with them is animated until you or someone else approves the look.") : null,
           p && !ask ? h("div", { class: "row" }, !ok && btn("Looks good", guard(async () => { await api(`doc/${c.id}/look`, { v: "yes" }); await sync(true); toast(`${title(c)} is approved.`); }), "hot small"), btn(ok ? "Change the look" : "Needs changes", () => askLook(c), "small")) : null));
     })) : null;
-    const chip = (x) => { const c = x.c, p = charPic(c), mine = c.data.element && c.data.elementBy === S.me.email;
-      const [cls, what, more] = mine ? ["on", "In your Higgsfield", "Claude uses the saved character"] : c.data.element ? ["", c.data.elementBy ? `In ${name(c.data.elementBy)}'s Higgsfield` : "In Higgsfield", p ? "Your Claude uses their picture" : "Your Claude has no picture to go by"] : p ? ["", "Picture only", "Claude uses their picture"] : ["bad", "No picture yet", "Claude would make them up"];
-      return h("a", { class: "castchip", href: "#character-" + c.id }, h("span", { class: "cpic" }, p || "?"), h("span", { class: "stack grow" }, h("strong", {}, title(c)), h("span", { class: "sm hfline " + cls }, what), h("span", { class: "sm muted" }, `${more}. ${used(x)}.`))); };
+    const chip = (x) => { const c = x.c, p = charPic(c), mine = !!elFor(c, S.me.email), others = elNames(c, true), smp = sampleOf(c);
+      const [cls, what, more] = mine ? ["on", "In your Higgsfield", others.length ? `Claude uses the saved character. Also in ${andList(others)}'s` : "Claude uses the saved character"] : !p ? ["bad", "No picture yet", others.length ? `It is in ${andList(others)}'s Higgsfield, but your Claude has nothing to go by` : "Claude would make them up"] : elNot(c, S.me.email) ? ["", "Picture only", "Could not be saved in your Higgsfield, so Claude uses their picture"] : ["", "Not in your Higgsfield yet", `${others.length ? `It is in ${andList(others)}'s. ` : ""}Your Claude saves its own copy from their pictures before their first shot`];
+      const says = c.data.quiet ? "Never talks, sounds go in at the edit" : smp ? "Voice from their sample" : x.lines ? "No voice sample, so each clip makes one up" : "";
+      return h("a", { class: "castchip", href: "#character-" + c.id }, h("span", { class: "cpic" }, p || "?"), h("span", { class: "stack grow" }, h("strong", {}, title(c)), h("span", { class: "sm hfline " + cls }, what), h("span", { class: "sm muted" }, `${more}. ${used(x)}.`), says ? h("span", { class: "sm " + (smp || c.data.quiet ? "hfline on" : "muted") }, says + ".") : null)); };
     const stray = (x) => h("div", { class: "castchip odd" }, h("span", { class: "cpic" }, "?"), h("span", { class: "stack grow" }, h("strong", {}, x.name), h("span", { class: "sm hfline bad" }, "No character page"), h("span", { class: "sm muted" }, `Claude would make them up fresh in every shot. ${used(x)}.`),
       h("span", { class: "row" }, btn("Add a page", () => add("character", { show_id: e.show_id, data: { name: x.name } }), "small hot"), btn("Not a character", guard(async () => { await api("doc/" + e.id, { set: { notCast: [...new Set([...(Array.isArray(e.data.notCast) ? e.data.notCast : []), x.name])] } }); await sync(true); }), "small"))));
-    const n = fresh.length + rest.length + odd.length, any = [...fresh, ...rest.map((x) => x.c)].some((c) => c.data.element);
+    const n = fresh.length + rest.length + odd.length, any = rest.length + fresh.length > 0;
     return h("section", { class: "stack castsec" }, h("div", { class: "row end" }, h("h2", {}, "Characters in this episode"), h("span", { class: "muted sm" }, wait ? `${count(wait, "look")} to approve` : odd.length ? `${odd.length} with no page` : count(n, "character"))),
       odd.length ? h("div", { class: "castwarn stack" }, h("p", { class: "sm" }, `${odd.length === 1 ? `${odd[0].name} has` : `${odd.length} names have`} no character page. With nothing to go by, Claude draws them differently in every shot.`),
         !e.data.run ? h("p", { class: "sm muted" }, "The character designer gives them a page the next time Claude works on this episode. Or add one yourself.")
         : e.data.castAskAt ? h("div", { class: "row" }, h("p", { class: "sm grow" }, `${name(e.data.castAskBy)} asked Claude to make them. The character designer goes first the next time Claude runs on this episode. The pages are free. Each picture is about ${CHARPIC} credits inside the limit that is already approved, and shots with them wait for a Looks good here.`), btn("Never mind", guard(async () => { await api(`doc/${e.id}/cast`, { v: "" }); await sync(true); }), "small"))
         : h("div", { class: "row" }, h("p", { class: "sm grow" }, `This plan is already approved, so Claude does not add them by itself. The pages are free. Each picture is about ${CHARPIC} credits inside the limit that is already approved, and you approve each look before any shot with them is made.`), btn("Have Claude make them", guard(async () => { await api(`doc/${e.id}/cast`, { v: "go" }); await sync(true); toast("The character designer goes first the next time Claude runs on this episode."); }), "small hot"))) : null,
       rich, odd.length ? h("div", { class: "epcast" }, odd.map(stray)) : null, rest.length ? h("div", { class: "epcast" }, rest.map(chip)) : null,
-      any ? h("p", { class: "sm muted" }, "A character saved in Higgsfield only works in the account that made it. In anyone else's, Claude uses the character's picture.") : null);
+      any ? h("p", { class: "sm muted" }, "A character saved in Higgsfield only works in the account that made it. So each person's Claude saves its own copy, made from the same pictures on the character's page, before the first shot with them.") : null);
   }
   function sectionsBox(e) {
     const secs = sectionsOf(e), l = shots(e.id); if (!secs.length || !l.some((s) => isClip(s) || hasPic(s))) return null;
@@ -1184,7 +1204,8 @@
     { k: "wire", n: "The rough cartoon maker", step: "Step 3", c: "#00796f", does: "I make the rough cartoon, so you can judge the story and the timing before any credits are spent.", gets: "The script and the storyboard.", can: "Save the rough cartoon.", by: "You, before you give your OK." },
     { k: "place", n: "The set painter", step: "Step 5", c: "#2f8f5b", does: "I paint one empty picture of each place. Every clip there copies it.", gets: "The name of the place, the look and the style pictures.", can: "Make one picture, inside your limit.", by: "The checker." },
     { k: "frame", n: "The picture maker", step: "Step 5", c: "#d3146a", does: "I make the start picture of a shot. How everyone looks is decided here, where a mistake is cheap.", gets: "The shot, the cast, the place picture and what went wrong before.", can: "Make one picture, inside your limit.", by: "The checker." },
-    { k: "clip", n: "The clip maker", step: "Step 5", c: "#e07a00", does: "I bring the start picture to life: what moves, who talks and the sounds.", gets: "The checked start picture and the shot.", can: "Make one clip, once, inside your limit.", by: "The checker." },
+    { k: "voice", n: "The voice actor", step: "Step 5", c: "#0e7490", does: "I make the spoken lines of a shot before its clip, from each character's approved voice sample, so everyone always sounds the same.", gets: "The shot's lines and the voice samples on the character pages.", can: "Make one audio for the shot, inside your limit.", by: "You, by ear, when you watch the section. Nobody in the crew can hear." },
+    { k: "clip", n: "The clip maker", step: "Step 5", c: "#e07a00", does: "I bring the start picture to life: what moves, who talks and the sounds. When the voices are already made, the clip follows them.", gets: "The checked start picture, the voices and the shot.", can: "Make one clip, once, inside your limit.", by: "The checker." },
     { k: "cut", n: "The editor", step: "Step 6", c: "#5b5bd6", does: "I join the clips in order, with the theme first. I make nothing new.", gets: "Every clip and the show's theme.", can: "Save the cut. I spend no credits.", by: "You, section by section." },
     { k: "check", n: "The checker", step: "Every step", c: "#0b7a4b", does: "I judge what the others make. I never see the prompt and I never check my own work.", gets: "Only the finished script, picture or clip, and the cast pictures.", can: "Say good or bad, and why. I make nothing.", by: "You. My reasons are written down for you to read." },
   ];
@@ -1198,6 +1219,7 @@
     cut: '<circle cx="6" cy="7" r="2.5"/><circle cx="6" cy="17" r="2.5"/><path d="M8 8.5L20 18M8 15.5L20 6"/>',
     check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/>',
     cast: '<circle cx="12" cy="9" r="4"/><path d="M5 20c1-4 4-6 7-6s6 2 7 6"/>',
+    voice: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
   };
   const crew = (k) => CREW.find((r) => r.k === k);
   const turns = () => S.turns || [];
@@ -1211,7 +1233,7 @@
     return el;
   }
   const low = (s) => s.slice(0, 1).toLowerCase() + s.slice(1);
-  const DOING = { script: "Writing the script", board: "Drawing the storyboard", wire: "Making the rough cartoon", place: "Painting a place", frame: "Making a start picture", clip: "Making a clip", cut: "Putting the cut together", check: "Checking", cast: "Designing a character" };
+  const DOING = { script: "Writing the script", board: "Drawing the storyboard", wire: "Making the rough cartoon", place: "Painting a place", frame: "Making a start picture", clip: "Making a clip", cut: "Putting the cut together", check: "Checking", cast: "Designing a character", voice: "Making the voices" };
   const turnText = (t) => (t.role === "check" ? `${t.status === "bad" ? "Threw out" : "Passed"}: ${low(t.what || "the work")}` : t.status === "on" ? (t.what ? `Making ${low(t.what).replace(/^shot /, "the clip for shot ").replace(/^start picture/, "the start picture").replace(/^picture of/, "a picture of")}` : DOING[t.role]) : t.what || "Finished a job");
   function turnRow(t, o = {}) {
     const r = crew(t.role); if (!r) return null;
@@ -1283,7 +1305,7 @@
     const you = h("div", { class: "crewcard you" }, h("span", { class: "steptag" }, "Step 4"), face(S.me.email, "big"), h("strong", {}, "You"), h("p", { class: "sm" }, "Watch the rough cartoon, give your OK and set the spending limit. Nothing is paid for before this."), h("span", { class: "cstate" }, "Only a person can do this"));
     const line = CREW.filter((r) => r.k !== "check");
     return [h("h1", {}, "The crew"),
-      h("p", { class: "lead narrow" }, "Nine helpers take an episode from a pitch to a finished video. Each one is a fresh Claude with one job and only its own instructions. They run in your own Claude, on your own plan, and stop when the job is done."),
+      h("p", { class: "lead narrow" }, "Ten helpers take an episode from a pitch to a finished video. Each one is a fresh Claude with one job and only its own instructions. They run in your own Claude, on your own plan, and stop when the job is done."),
       live.length ? h("div", { class: "turns" }, live.map((t) => turnRow(t, { who: true }))) : null,
       h("div", { class: "crewgrid" }, line.slice(0, 4).map(card), you, line.slice(4).map(card), card(crew("check"))),
       crewStory() || h("p", { class: "muted pad8" }, "Nobody has had a job yet. When Claude works on an episode, each job shows up here while it happens.")];
@@ -1450,7 +1472,7 @@
             return groups.map(([t, x]) => (t && groups.length > 1 ? sect(t, null, cards(x)) : cards(x)));
           } });
       },
-      characters: () => (l.characters.length ? listTools(base + "chars", l.characters, { tab: "characters", find: "Search characters", sorts: ["oldest", "name", "newest", "changed", "liked"], more: [all && showFilter], buttons: btn([icon("plus"), "New character"], () => add("character"), "hot"), show: (list) => list.length && h("div", { class: "cards faces" }, list.map((c) => card(c, "#character-" + c.id, h("span", { class: "pic" }, charPic(c) || blank(c.show_id, "character")), {}, h("span", { class: "sm muted" }, c.data.role || ""), h("span", { class: "sm hfline" + (c.data.element ? " on" : "") }, c.data.newIn && !c.data.lookAt ? "New, look not approved yet" : c.data.element ? "In Higgsfield" : "Not in Higgsfield yet"), all && showTag(c.show_id)))) }) : [none("character", "Keep everyone's look, voice and habits here so they stay the same in every episode.", "New character", () => add("character"))]),
+      characters: () => (l.characters.length ? listTools(base + "chars", l.characters, { tab: "characters", find: "Search characters", sorts: ["oldest", "name", "newest", "changed", "liked"], more: [all && showFilter], buttons: btn([icon("plus"), "New character"], () => add("character"), "hot"), show: (list) => list.length && h("div", { class: "cards faces" }, list.map((c) => card(c, "#character-" + c.id, h("span", { class: "pic" }, charPic(c) || blank(c.show_id, "character")), {}, h("span", { class: "sm muted" }, c.data.role || ""), h("span", { class: "sm hfline" + (elFor(c, S.me.email) ? " on" : "") }, c.data.newIn && !c.data.lookAt ? "New, look not approved yet" : elFor(c, S.me.email) ? "In your Higgsfield" : elNames(c, true).length ? `In ${andList(elNames(c, true))}'s Higgsfield` : c.data.element ? "In Higgsfield" : "Not in Higgsfield yet"), all && showTag(c.show_id)))) }) : [none("character", "Keep everyone's look, voice and habits here so they stay the same in every episode.", "New character", () => add("character"))]),
       files() {
         if (!l.files.length) return [none("file", "Pictures, drawings, clips and finished episodes go here. You can also drop files anywhere on this page.", "Upload", () => upload(kit))];
         const own = (kind, k) => by(kind).filter((d) => l.files.some((f) => (k === "episode_id" ? f.episode_id : f.data[k]) === d.id)).sort((a, b) => nat(title(a), title(b))).map((d) => [d.id, title(d)]);
@@ -1715,6 +1737,19 @@
 
   // ---- a character ------------------------------------------------------------
   const charPic = (c, props) => pic(doc(c.data.cover) || files((f) => f.data.character === c.id && (isImg(f) || f.data.thumb))[0], props);
+  /** The approved voice sample: every line of theirs is made from it, so they always sound the same. */
+  function pickVoice(c, kit) {
+    const all = files((f) => isAud(f)), mine = all.filter((f) => f.data.character === c.id || isNamed(c, String(title(f)).replace(/\s*voice sample.*$/i, ""))), rest = all.filter((f) => !mine.includes(f) && (!c.show_id || f.show_id === c.show_id));
+    const use = (id) => guard(async () => { await api("doc/" + c.id, { set: { voiceFile: id } }); d.close(); await sync(true); });
+    const row = (f) => h("div", { class: "row voicerow" }, h("div", { class: "grow stack" }, h("strong", {}, title(f)), h("audio", { controls: true, preload: "none", src: src(f) })), btn("Use this", use(f.id), "small hot"));
+    const d = modal("Pick a voice sample", [h("p", { class: "muted" }, "A clean recording of just this character talking, 2 to 30 seconds, no music."), h("div", { class: "row" }, btn([icon("file"), "Upload new"], () => { d.close(); chooseFiles({ ...kit, type: "audio", then: async (id) => { await api("doc/" + c.id, { set: { voiceFile: id } }); await sync(true); } }); }, "hot")), mine.length ? [h("h3", {}, "Looks like theirs"), mine.map(row)] : null, rest.length ? [h("h3", {}, "Other sounds in this show"), rest.map(row)] : null, !all.length && h("p", { class: "muted" }, "No sounds in the Workhouse yet.")], { cls: "wide" });
+  }
+  function voiceLine(c, kit, line, note) {
+    const f = sampleOf(c), hush = h("label", { class: "row sm" }, h("input", { type: "checkbox", checked: c.data.quiet ? true : null, onchange: guard(async (ev) => { await api("doc/" + c.id, { set: { quiet: ev.target.checked } }); await sync(true); }) }), "Never talks. Their sounds are added in the edit.");
+    return line("Voice sample", h("div", { class: "stack" }, f ? [h("audio", { controls: true, preload: "none", src: src(f) }), h("p", { class: "sm muted" }, c.data.quiet ? "Their sounds are cut from this sample in the edit, never made new." : "Every line of theirs is made from this sample, before the clip, so they always sound the same.")] : h("p", { class: "sm muted" }, "None yet, so each clip makes up a voice for them."), hush,
+      f && !c.data.quiet ? h("label", { class: "stack sm" }, "Words every voice prompt for them starts with (optional)", quiet(c, "voiceSay", note, { placeholder: "The same voice as @Audio 1, exactly the same voice, acting in a family cartoon. No music, no background sound.", "aria-label": "Voice words" })) : null),
+      h("div", { class: "row" }, f ? btn("Remove", guard(async () => { await api("doc/" + c.id, { set: { voiceFile: "" } }); await sync(true); }), "small") : null, btn(f ? "Change" : "Pick a sample", () => pickVoice(c, kit), "small hot")));
+  }
   function characterPage(c) {
     const pics = files((f) => f.data.character === c.id), note = h("span", { class: "saved" }), kit = { character: c.id, show_id: c.show_id || "", type: "character" }, cov = doc(c.data.cover) || pics.find((f) => thumb(f));
     const p = quiet(c, "prompt", note, { placeholder: "Describe the look the way you would type it into the image tool", "aria-label": "Look, as a prompt" }, true);
@@ -1722,7 +1757,7 @@
     const back = showHash(c.show_id, "characters");
     return [h("div", { class: "top" }, crumb(back, doc(c.show_id) ? title(doc(c.show_id)) + " characters" : "All characters"), h("div", { class: "row nowrap" }, h("div", { class: "grow" }, quiet(c, "name", note, { class: "quiet h1", "aria-label": "Name" })), note, ibtn("send", "Send this to someone", () => tell(doc(c.id) || c)), heart(c), ibtn("more", "More", (e) => menu(e, [["file", "Change the main picture", () => chooseFile("Pick a picture", async (id) => { await api("doc/" + c.id, { set: { cover: id } }); await sync(true); }, kit)], ["shows", "Move to another show", () => { const s = showPick(c.show_id || ""); s.onchange = guard(() => api("doc/" + c.id, { show_id: s.value || null })); modal("Which show?", field("Show", s)); }], ["trash", "Move to trash", trashIt(c, () => go(back)), "bad"]])))),
       h("div", { class: "two flip" }, h("div", { class: "stack" }, cov ? h("button", { type: "button", class: "portrait", "aria-label": "Open the picture", onclick: () => openFile(cov.id, pics.map((f) => f.id)) }, pic(cov, { loading: null })) : h("span", { class: "portrait" }, blank(c.show_id, "character"))),
-        h("div", { class: "stack gap fields" }, h("div", { class: "lines" }, line("In Higgsfield", h("p", { class: "sm" }, c.data.element ? `Saved there as a character${c.data.elementBy ? `, in ${name(c.data.elementBy)}'s account` : ""}. Claude references it in every picture and clip with them. It only works in the account that made it. In anyone else's, Claude uses their picture.` : "Not saved there as a character yet, so Claude uses their picture as the reference.")), line("Who they are", quiet(c, "role", note, { placeholder: "The grump, the hero...", "aria-label": "Who they are" })), line("Personality, habits, running jokes", quiet(c, "about", note, { placeholder: "What are they like?", "aria-label": "Personality" }, true)), line("How they sound", quiet(c, "voice", note, { placeholder: "High and bouncy, slow and sleepy...", "aria-label": "How they sound" })), line("Look, as a prompt", p, h("div", { class: "row" }, btn([icon("clock"), "Older"], older(c, "prompt", () => p), "small"), btn([icon("copy"), "Copy"], copy(() => p.value), "small hot")))),
+        h("div", { class: "stack gap fields" }, h("div", { class: "lines" }, line("In Higgsfield", h("p", { class: "sm" }, `${elFor(c, S.me.email) ? "Saved in your Higgsfield as a character. Claude references it in every picture and clip you make with them." : "Not in your Higgsfield yet. Your Claude saves a copy from the pictures here before the first shot with them."}${elNames(c, true).length ? ` Also saved in ${andList(elNames(c, true))}'s.` : ""} A saved character only works in the account that made it, so each of you gets your own, made from the same pictures.`)), line("Also called", quiet(c, "aka", note, { placeholder: "Other names in scripts, with commas", "aria-label": "Also called" })), line("Who they are", quiet(c, "role", note, { placeholder: "The grump, the hero...", "aria-label": "Who they are" })), line("Personality, habits, running jokes", quiet(c, "about", note, { placeholder: "What are they like?", "aria-label": "Personality" }, true)), line("How they sound", quiet(c, "voice", note, { placeholder: "High and bouncy, slow and sleepy...", "aria-label": "How they sound" })), voiceLine(c, kit, line, note), line("Look, as a prompt", p, h("div", { class: "row" }, btn([icon("clock"), "Older"], older(c, "prompt", () => p), "small"), btn([icon("copy"), "Copy"], copy(() => p.value), "small hot")))),
           sect("Pictures", h("div", { class: "row" }, btn([icon("draw"), "Draw"], () => sketch(kit), "small"), btn([icon("plus"), "Add"], () => upload(kit), "small hot")), grid(pics, h("p", { class: "muted" }, "Sheets, sketches and test clips go here.")))), sect("Talk", null, talk(c.id)))];
   }
 
