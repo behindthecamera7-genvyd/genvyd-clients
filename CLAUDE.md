@@ -572,6 +572,12 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   A page in the trash: `state` sends `gone` (trashed character pages by id, name and other names only). A name in an episode that matches one shows "Their page is in the trash"
   with Bring the page back (`goneChar()`; a script line whose `who` points at a trashed page counts by its `by` name), and `next_step` waits for a person instead of making a second page.
   `GET trash` lists everything else before script lines.
+  Where a character is used: `usedIn()` on the page lists the episodes a character talks or stands in. The character page shows them ("In episodes"), and moving a
+  character to the trash names them first. Out of one episode only: "Remove from this episode" in the menu on a character's card (`outSheet()`: who takes their part, how much
+  changes, a note) posts `POST doc/:id/recast` {v: go / "", out, to, toName, how: light / deep, note} (`askRecast()`; `data.recast` is server only, refused once there is a finished
+  video). `next_step` then hands out, before anything else and for no credits, the script again, then the storyboard, then the rough cartoon (`recast.step`, moved on by
+  `recastStep()` when `save_script` / `save_shots` with `replace` and `save_wireframe` are saved). `save_shots` with `replace` keeps the picture, voices and clip of a shot that
+  comes back word for word. The character itself and every other episode are untouched.
   Other names: `data.aka` on a character ("Also called", commas) counts wherever a name is matched (`isChar()` in engine.ts, `isNamed()` on the page): script lines, a shot's `cast`,
   the new-character check. Elements for each person: a Higgsfield element only works in the account that made it, so `data.els` is a map of email to element id and `data.elsNo`
   marks who could not make one (both server only, written by `save_character` with `character_id` and `element`; `elOf()`; the old `element` / `elementBy` still read). In step 5,

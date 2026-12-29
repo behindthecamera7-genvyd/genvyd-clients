@@ -12,7 +12,7 @@
 import {
   type WorkEnv, type Doc, CLAIM_FOR, type Data, type Member, Fail, ID, KINDS, LABEL, TYPES, KIT_DIR,
   bulk, bump, claim, cleanData, importFile, extOf, getDoc, insert, link, log, media, nasHeaders, nasUrl, newId, now, readText, save, str, titleOf, view, picksOf, pickIdea } from "./workhouse";
-import { elNo, elOf, endTurn, finishTake, isChar, nextStep, notePlan, savePreview, startTake } from "./engine";
+import { elNo, elOf, endTurn, finishTake, isChar, nextStep, notePlan, recastStep, savePreview, startTake } from "./engine";
 import { nextRequest, report } from "./start";
 
 const HOUR = 3600_000;
@@ -488,6 +488,7 @@ const TOOLS: Record<string, Tool> = {
       if (e.data.script && !e.data.split) await save(env, me.email, await getDoc(env, e.id), { set: { split: true } });
       await env.DB.batch([wrote(env, me, e.id, `${a.replace === true && old.length ? "started over" : "added to"} the script of "${titleOf(e.data)}"`), bump(env)]);
       await endTurn(env, me, e.id, "script", { what: `Wrote the script: ${add.filter((x) => x.data.t !== "scene").length} lines in ${add.filter((x) => x.data.t === "scene").length} scenes`, by: a.done_by });
+      if (a.replace === true) await recastStep(env, me, e.id, "script");
       return `Saved ${add.length} lines to the script of ${head(e)}. ${SEE}`;
     },
   },
@@ -499,10 +500,14 @@ const TOOLS: Record<string, Tool> = {
       let ord = a.replace === true ? 0 : Math.max(0, ...old.map((l) => Number(l.data.ord) || 0));
       const list = ((Array.isArray(a.shots) ? a.shots : []) as Args[]).slice(0, 100).filter((s) => str(s?.what)).map((s) => cleanData({ what: str(s.what, 2000), line: str(s.line, 2000), prompt: str(s.prompt, 20_000), secs: Math.min(600, Math.max(0, Number(s.seconds) || 4)), status: "To do", ord: ++ord, ...(str(s.place, 80) ? { place: str(s.place, 80) } : {}), ...(str(s.setup, 80) ? { setup: str(s.setup, 80) } : {}), ...(Array.isArray(s.cast) ? { cast: s.cast.map((n) => str(n, 60)).filter(Boolean).slice(0, 12) } : {}) }));
       if (!list.length) throw new Fail(400, "There are no shots in that.");
+      // Starting over: a shot that comes back word for word keeps its picture, its voices, its clip and what people said about them.
+      if (a.replace === true) { const key = (x: Data) => [x.what, x.line, x.secs].map((v) => String(v ?? "").trim().toLowerCase()).join("|"), pool = [...old];
+        for (const data of list) { const i = pool.findIndex((o) => key(o.data) === key(data)); if (i < 0) continue; const o = pool.splice(i, 1)[0]; for (const k of ["file", "voice", "preview", "previewOk", "previewOkAt", "okFile", "okBy", "okAt"]) if (o.data[k] !== undefined && o.data[k] !== "") (data as Data)[k] = o.data[k]; } }
       if (a.replace === true && old.length) await env.DB.prepare("UPDATE work_docs SET deleted = 1, updated_by = ?, updated_at = ? WHERE episode_id = ? AND kind = 'shot' AND deleted = 0").bind(me.email, now(), e.id).run();
       for (let i = 0; i < list.length; i += 25) await env.DB.batch(list.slice(i, i + 25).map((data) => insert(env, me.email, { id: newId(), kind: "shot", show_id: e.show_id, episode_id: e.id, deleted: 0, data })));
       await env.DB.batch([wrote(env, me, e.id, `added ${list.length} shot${list.length === 1 ? "" : "s"} to "${titleOf(e.data)}"`), bump(env)]);
       await endTurn(env, me, e.id, "board", { what: `Drew the storyboard: ${list.length} shot${list.length === 1 ? "" : "s"}`, by: a.done_by });
+      if (a.replace === true) await recastStep(env, me, e.id, "board");
       return `Added ${list.length} shots to the storyboard of ${head(e)}. ${SEE}`;
     },
   },
@@ -526,6 +531,7 @@ const TOOLS: Record<string, Tool> = {
       await save(env, me.email, await getDoc(env, e.id), { set: { wire } });
       await env.DB.batch([wrote(env, me, e.id, `${e.data.wire ? "changed" : "made"} the wireframe of "${titleOf(e.data)}"`), bump(env)]);
       await endTurn(env, me, e.id, "wire", { what: `${e.data.wire ? "Changed" : "Made"} the rough cartoon`, by: a.done_by });
+      await recastStep(env, me, e.id, "wire");
       return `Saved. It plays in the Workhouse on the Wireframe tab of this episode: ${(env.PORTAL_URL || "").replace(/\/+$/, "")}/workhouse/#episode-${e.id}/wire\nIf it shows a message instead of a picture, ask them to tell you what it says, fix that line and save again.`;
     },
   },

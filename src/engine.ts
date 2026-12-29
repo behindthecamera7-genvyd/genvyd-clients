@@ -207,6 +207,35 @@ export async function askCast(env: WorkEnv, me: Member, d: Doc, b: Data): Promis
     log(env, me.email, d.id, on ? "asked Claude to make pages for the characters that have none" : "took back the ask for new character pages"), bump(env)]);
   return { ok: true };
 }
+/** A person takes a character out of one episode, on the page only. The character and every other episode stay as they are.
+ *  Claude then writes this episode's script again, then its storyboard, then its rough cartoon (`recast.step`). */
+export async function askRecast(env: WorkEnv, me: Member, d: Doc, b: Data): Promise<{ ok: true }> {
+  if (d.kind !== "episode") throw new Fail(400, "That is not an episode.");
+  const t = now();
+  if (str(b.v, 6) !== "go") {
+    await env.DB.batch([env.DB.prepare("UPDATE work_docs SET data = json_remove(data, '$.recast'), updated_by = ?1, updated_at = ?2 WHERE id = ?3").bind(me.email, t, d.id), log(env, me.email, d.id, "took back the ask to take a character out"), bump(env)]);
+    return { ok: true };
+  }
+  const c = await getDoc(env, str(b.out, 48));
+  if (c.kind !== "character") throw new Fail(400, "Pick a character.");
+  const n = async (sql: string) => ((await env.DB.prepare(`SELECT COUNT(*) AS n FROM work_docs WHERE deleted = 0 AND episode_id = ?1 AND ${sql}`).bind(d.id).first<{ n: number }>())?.n || 0);
+  if (await n("kind = 'file' AND json_extract(data, '$.type') = 'episode'")) throw new Fail(409, "This episode already has a finished video. Taking someone out now would mean making it all again, so start a new episode for that.");
+  const lines = await n("kind = 'line'"), shots = await n("kind = 'shot'");
+  if (!lines && !shots) throw new Fail(409, "There is no script or storyboard to take them out of yet.");
+  const to = str(b.to, 48) && str(b.to, 48) !== c.id ? await getDoc(env, str(b.to, 48)) : null;
+  if (to && to.kind !== "character") throw new Fail(400, "Pick a character to take their part.");
+  const rc = { out: c.id, outName: titleOf(JSON.parse(c.data)), to: to ? to.id : "", toName: to ? titleOf(JSON.parse(to.data)) : str(b.toName, 60), how: str(b.how, 6) === "deep" ? "deep" : "light", note: str(b.note, 600), by: me.email, at: t, step: lines ? "script" : "board" };
+  await env.DB.batch([env.DB.prepare("UPDATE work_docs SET data = json_set(data, '$.recast', json(?1)), updated_by = ?2, updated_at = ?3 WHERE id = ?4").bind(JSON.stringify(rc), me.email, t, d.id), log(env, me.email, d.id, `asked to take ${rc.outName} out of the episode${rc.toName ? `, with ${rc.toName} in their part` : ""}`), bump(env)]);
+  return { ok: true };
+}
+/** One step of taking a character out is saved: on to the next, or done. */
+export async function recastStep(env: WorkEnv, me: Member, id: string, done: "script" | "board" | "wire"): Promise<void> {
+  const d = await env.DB.prepare("SELECT data FROM work_docs WHERE id = ?").bind(id).first<{ data: string }>(), rc = d ? ((JSON.parse(d.data) as Data).recast as Data | undefined) : undefined;
+  if (!rc || rc.step !== done) return;
+  const next = done === "script" ? "board" : done === "board" ? "wire" : "";
+  await env.DB.batch(next ? [env.DB.prepare("UPDATE work_docs SET data = json_set(data, '$.recast.step', ?1) WHERE id = ?2").bind(next, id), bump(env)]
+    : [env.DB.prepare("UPDATE work_docs SET data = json_remove(data, '$.recast') WHERE id = ?1").bind(id), log(env, me.email, id, `${str(rc.outName, 80)} is out of the episode: the script, the storyboard and the rough cartoon were made again`), bump(env)]);
+}
 /** A person asks, on the page only, for free preview pictures on an episode whose plan is already approved. */
 export async function askPreviews(env: WorkEnv, me: Member, d: Doc, b: Data): Promise<{ ok: true }> {
   if (d.kind !== "episode") throw new Fail(400, "That is not an episode.");
@@ -375,6 +404,16 @@ async function stepText(env: WorkEnv, me: Member, id: string, picture: (f: View)
   const behind = !!cutFile && list.length > 0 && list.every(L.has) && list.some((s) => L.clip(s)!.created_at > cutFile.created_at);
   if (cutFile && !list.some((s) => s.data.redoWhy) && !behind) return `${T} has a finished cut. WAITING FOR A PERSON to watch it. Read their comments with get_episode, and fix what they ask for. When they ask for changes on a section in the Workhouse, next_step names the shots to make again.`;
   const mins = minsOf(e), long = mins ? `Length: the person asked for about ${mins} ${mins === 1 ? "minute" : "minutes"} of story (${mmss(mins * 60)}). The show's theme, if it has one, comes on top of that. ` : "";
+  // A person took a character out of this episode: the script, then the storyboard, then the rough cartoon are made again before anything else.
+  const rc = e.data.recast as Data | undefined;
+  if (rc && rc.step) {
+    const who = str(rc.outName, 80), toN = str(rc.toName, 80), part = toN ? `${toN} takes their part${rc.to ? ` (read get_character for ${toN})` : `. ${toN} is new, so the story has to say who they are`}` : "Nobody takes their part: cut what they say and do, and give a line to someone who is already in the scene only where the story needs it";
+    const depth = rc.how === "deep" ? "The story may be reworked around this, with the same lesson and about the same length." : "Change as little as possible: keep every scene, the lesson and the jokes, and keep each line that has nothing to do with them word for word.";
+    const said = str(rc.note, 600) ? `\nThe person also said: ${str(rc.note, 600)}` : "";
+    if (rc.step === "script" && docs.some((d) => d.kind === "line")) return `DO THIS NEXT for ${T}: write the script again without ${who} (no credits).\n${hand("script")}A person took ${who} out of this episode in the Workhouse. ${who} stays a character and stays in every other episode.\n${part}.\n${depth}${said}\n${long}Read the script with get_episode first. ${who} must not talk, be seen or be named anywhere in the new script, whatever the pitch says. Before saving, have ${CHECKER} read it the way a parent would, and check that ${who} is gone. Then save_script with replace true: the old lines go to the trash, so nothing is lost. Then call next_step again.`;
+    if (rc.step === "board" && list.length) return `DO THIS NEXT for ${T}: redo the storyboard without ${who} (no credits).\n${hand("board")}A person took ${who} out of this episode${docs.some((d) => d.kind === "line") ? " and the script was written again" : ""}. ${part}.${said}\n${long}Read get_episode: the shots are still the old ones. Send the whole storyboard again with save_shots and replace true. A shot that still fits goes in exactly as it was, word for word (what we see, the line, the seconds), with its prompt, cast, place and setup: then it keeps its picture and its clip. Change or drop every shot with ${who}, and take ${who} out of every cast list and prompt. The old shots go to the trash, so nothing is lost. Then call next_step again.`;
+    if (rc.step === "wire" && e.data.wire) return `DO THIS NEXT for ${T}: make the rough cartoon again without ${who} (no credits).\n${hand("wire")}A person took ${who} out of this episode. The script and the storyboard are new, and the rough cartoon still shows the old story. Read wireframe_guide, follow the new script and storyboard, and use save_wireframe (the version before is kept). ${who} is not in it. Then call next_step again.`;
+  }
   if (!e.data.script && !docs.some((d) => d.kind === "line")) return `DO THIS NEXT for ${T}: write the script (step 1 of 6, no credits).\n${hand("script")}${long}${mins ? `That is about ${Math.round(mins * 50)} to ${Math.round(mins * 70)} spoken words, with pauses. ` : "No length was picked for this one. If the person is there, ask how long it should be and save it with save_episode. If nobody is, write what the story needs and say how long it runs. "}Read get_episode, good_to_know and get_character for everyone in it. Before saving, have ${CHECKER} read it the way a parent would: one lesson, facts right, calm, nothing unsafe, and short enough to say in the time. Fix what it finds. Then save_script. Then call next_step again.`;
   // Someone new in the script gets a page first, so the storyboard can use their look. Once a plan was approved, nothing new is slipped in.
   // After that only when a person asks for it on the episode (castAskAt), so nobody's approved plan grows by itself.

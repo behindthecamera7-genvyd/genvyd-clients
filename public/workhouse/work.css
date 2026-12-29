@@ -421,3 +421,6 @@ body.one #bar{gap:8px}#bar .logo span{white-space:nowrap}
 @media(max-width:560px){.floorhead{padding:18px}.crewgrid{grid-template-columns:1fr 1fr;gap:10px}.crewcard{padding:12px 8px}.stagepic{width:80px;height:80px}.freshpic{width:140px}#tabs a{font-size:11px}}
 @media(prefers-reduced-motion:reduce){.crewcard.on .stagepic::before,.crewcard.on .cface.on,.livepill.on i{animation:none}a.crewcard:hover{transform:none}}
 @media(min-width:900px){.turns.two{grid-template-columns:1fr 1fr;max-width:none}}
+
+.usedin{display:flex;flex-wrap:wrap;gap:6px}.usedin a.tchip{text-decoration:none;color:var(--ink);white-space:normal}.usedin a.tchip:hover{filter:brightness(1.25)}
+.castwrap{position:relative;display:grid;min-width:0}.castwrap>.ibtn{position:absolute;top:4px;right:4px;width:34px;height:34px;color:var(--soft)}.castwrap>.ibtn:hover{background:var(--fill2);color:var(--ink)}.castwrap>.castchip{padding-right:38px}.castchip.going{opacity:.6}
