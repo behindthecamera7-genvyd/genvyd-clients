@@ -804,6 +804,11 @@
   // ---- the engine: one episode from script to finished cut ----------------
   // Claude does the work through the connector (next_step). The only thing decided here is the OK to spend, with a limit.
   const takesFor = (id) => (S.takes || []).filter((t) => t.episode_id === id);
+  // Spend: every paid try is written down before it is made, so this is what the Workhouse really spent.
+  const usdOf = (email) => { const m = S.members.find((x) => x.email === email); return m && m.credit_usd > 0 ? m.credit_usd : 0; };
+  const cash = (n) => "$" + (n >= 100 ? Math.round(n).toLocaleString() : n.toFixed(2));
+  const takeKind = (t) => (t.shot_id.startsWith("place:") ? "Places" : t.shot_id.startsWith("frame:") ? "Start pictures" : t.shot_id.startsWith("voice:") ? "Voices" : t.shot_id.startsWith("char:") ? "New characters" : "Clips");
+  const KIND_C = { Clips: "#ff8a00", "Start pictures": "#2f6fed", Places: "#0f9d76", Voices: "#0e7490", "New characters": "#b4489e" };
   const isClip = (s) => { const f = doc(s.data.file); return !!f && isVid(f); };
   const round = (n) => Math.round(n * 100) / 100;
   function engineAt(e) {
@@ -1145,6 +1150,34 @@
       rich, odd.length ? h("div", { class: "epcast" }, odd.map(stray)) : null, rest.length ? h("div", { class: "epcast" }, rest.map(chip)) : null,
       any ? h("p", { class: "sm muted" }, "A character saved in Higgsfield only works in the account that made it. So each person's Claude saves its own copy, made from the same pictures on the character's page, before the first shot with them.") : null);
   }
+  /** Preview pictures: free, one for each framing, made before the OK so people see the episode first. */
+  function askPreview(s) {
+    const t = h("textarea", { rows: 3, maxlength: 2000, "aria-label": "What should change?", placeholder: "What should change in this picture?" });
+    const d = modal("What should change?", h("form", { class: "stack", onsubmit: guard(async (ev) => { ev.preventDefault(); if (!t.value.trim()) return toast("Say what should change."); await api(`doc/${s.id}/preview`, { v: "no", why: t.value.trim() }); d.close(); await sync(true); toast("Written down. The picture maker gets your note before anything is paid for."); }) },
+      t, h("p", { class: "sm muted" }, "Nothing is made again now. Your note goes to the picture maker, who makes the real start picture after you approve the plan."), h("button", { class: "btn hot" }, "Save the note")), { light: true });
+    t.focus();
+  }
+  function previewBox(e) {
+    const l = shots(e.id); if (!l.length || !e.data.wire) return null;
+    const groups = new Map();
+    l.forEach((s, i) => { const f = doc(s.data.preview); if (!f || !isImg(f)) return; const g = groups.get(f.id) || { f, shots: [], nums: [] }; g.shots.push(s); g.nums.push(i + 1); groups.set(f.id, g); });
+    const list = [...groups.values()], bare = l.filter((s) => !hasPic(s) && !isClip(s) && !doc(s.data.preview)).length, run = !!e.data.run, off = !!e.data.noPreviews;
+    if (!list.length && run) return null;
+    const flip = (v) => guard(async () => { await api("doc/" + e.id, { set: { noPreviews: v } }); await sync(true); });
+    const card = (g) => { const s = g.shots[0], ok = !!s.data.previewOk, ask = s.data.previewWhy, used = g.shots.some((x) => x.data.file === g.f.id);
+      const say = (v) => guard(async () => { await api(`doc/${s.id}/preview`, { v }); await sync(true); if (v === "yes") toast("It is the start picture now, so that one is not paid for."); });
+      return h("div", { class: "prev" + (ok ? " ok" : ask ? " ask" : "") }, h("button", { type: "button", class: "prevpic", "aria-label": "Open the picture", onclick: () => openFile(g.f.id) }, still(g.f) || icon("file")),
+        h("div", { class: "stack" }, h("strong", {}, g.nums.length > 1 ? `Shots ${andList(g.nums.map(String))}` : `Shot ${g.nums[0]}`), h("span", { class: "sm muted what" }, s.data.what || ""),
+          ok ? h("span", { class: "sm hfline on" }, `${name(s.data.previewOk)} says it looks right.${used ? " It is the start picture, so that one is not paid for." : ""}`) : ask ? h("span", { class: "sm" }, `${name(s.data.previewAskBy)} asked: ${ask}`) : null,
+          h("div", { class: "row" }, !ok && btn("Looks right", say("yes"), "small hot"), !ask && btn("Needs changes", () => askPreview(s), "small"), (ok || ask) && btn("Undo", say(""), "small")))); };
+    const okN = list.filter((g) => g.shots[0].data.previewOk).length;
+    return h("section", { class: "stack prevsec" }, h("div", { class: "row end" }, h("h2", {}, "Preview pictures"), h("span", { class: "muted sm" }, list.length ? `${okN} of ${list.length} look right` : "Free")),
+      h("p", { class: "sm muted narrow" }, "A free picture of each framing, so you can see the episode before you approve it. Looks right makes it the start picture, and that picture is not paid for. Needs changes leaves a note for the picture maker."),
+      list.length ? h("div", { class: "prevgrid" }, list.map(card)) : null,
+      run ? null : off ? h("div", { class: "row" }, h("p", { class: "sm muted grow" }, "Preview pictures are off for this episode."), btn("Turn them on", flip(false), "small"))
+        : e.data.previewsNo ? h("p", { class: "sm castwarn" }, `Preview pictures are not free on ${name(e.data.previewsNo)}'s Higgsfield plan, so none were made there. Someone whose plan has free pictures can make them.`)
+        : bare ? h("div", { class: "row" }, h("p", { class: "sm grow" }, list.length ? `${count(bare, "shot")} still ${bare === 1 ? "has" : "have"} no preview.` : "None yet. Claude makes them with the free picture model, several at a time. No credits."), startBtn(list.length ? "Make the rest" : "Make preview pictures", engineAsk(e), e.id, "small hot"), btn("Skip them", flip(true), "small")) : null);
+  }
   function sectionsBox(e) {
     const secs = sectionsOf(e), l = shots(e.id); if (!secs.length || !l.some((s) => isClip(s) || hasPic(s))) return null;
     const okd = secs.filter((x) => secState(x) === "ok").length, final = videos(e)[0];
@@ -1249,8 +1282,9 @@
   }
   /** On an episode: who has it right now. */
   function crewNow(e) {
-    const t = turns().find((x) => x.episode_id === e.id && turnOn(x)), r = t && crew(t.role);
-    return r ? h("a", { class: "crewnow", href: "#crew-" + r.k }, crewFace(r.k, "sm"), h("span", {}, h("strong", {}, r.n), " has it")) : null;
+    const l = turns().filter((x) => x.episode_id === e.id && turnOn(x)), t = l[0], r = t && crew(t.role), ks = [...new Set(l.map((x) => x.role))].filter(crew);
+    if (!r) return null;
+    return ks.length > 1 ? h("a", { class: "crewnow", href: "#crew" }, ks.slice(0, 4).map((k) => crewFace(k, "sm")), h("span", {}, h("strong", {}, `${l.length} helpers`), " are on it at once")) : h("a", { class: "crewnow", href: "#crew-" + r.k }, crewFace(r.k, "sm"), h("span", {}, h("strong", {}, r.n), l.length > 1 ? ` has it, ${l.length} at once` : " has it"));
   }
   function castSheet(k) {
     const r = crew(k), cur = castFor(k), s = doc(myShow()), list = by("character").filter((c) => !s || c.show_id === s.id || c.id === cur?.id).sort((a, b) => title(a).localeCompare(title(b)));
@@ -1284,6 +1318,50 @@
     }, "small");
     return sect("How an episode got made", null, h("div", { class: "row storybar" }, sel || h("a", { href: "#episode-" + e.id }, title(e)), list.length > 1 && play, h("span", { class: "muted sm" }, "First job at the top.")), box);
   }
+  function priceSheet() {
+    const mine = usdOf(S.me.email), pay = h("input", { type: "number", min: "0", step: "0.01", inputmode: "decimal", placeholder: "59", "aria-label": "Dollars a month" }), get = h("input", { type: "number", min: "0", step: "1", inputmode: "numeric", placeholder: "1200", "aria-label": "Credits a month" }), one = h("input", { type: "number", min: "0", step: "0.0001", inputmode: "decimal", value: mine || "", placeholder: "0.049", "aria-label": "Dollars for one credit" });
+    const calc = () => { const a = Number(pay.value), b = Number(get.value); if (a > 0 && b > 0) one.value = String(Math.round((a / b) * 10000) / 10000); };
+    pay.oninput = get.oninput = calc;
+    const d = modal("What does a credit cost you?", h("form", { class: "stack", onsubmit: guard(async (ev) => { ev.preventDefault(); await api("me/price", { usd: Number(one.value) || 0 }); d.close(); await sync(true); toast(Number(one.value) > 0 ? "Saved. Spend shows in dollars now." : "Cleared."); }) },
+      h("p", { class: "muted" }, "Type what you pay for your Higgsfield plan and how many credits it gives you. The Workhouse only uses this to show spend as money."),
+      h("div", { class: "row" }, h("label", { class: "stack grow" }, "I pay, in dollars a month", pay), h("label", { class: "stack grow" }, "For this many credits", get)),
+      h("label", { class: "stack" }, "So one credit costs, in dollars", one), h("button", { class: "btn hot" }, "Save")), { light: true });
+  }
+  function spendPage() {
+    const who = VIEW.get("spendwho", "all"), span = VIEW.get("spendspan", "30"), from = span === "all" ? 0 : S.now - Number(span) * 864e5;
+    const all = (S.takes || []).filter((t) => t.status !== "free" && t.credits > 0 && t.created_at >= from && (who === "all" || t.email === who));
+    const sum = (l) => round(l.reduce((n, t) => n + t.credits, 0)), usd = (l) => l.reduce((n, t) => n + t.credits * usdOf(t.email), 0), priced = all.length > 0 && all.every((t) => usdOf(t.email) > 0), some = all.some((t) => usdOf(t.email) > 0);
+    const total = sum(all), bad = all.filter((t) => t.status === "bad"), clips = all.filter((t) => takeKind(t) === "Clips" && t.status === "good"), secs = clips.reduce((n, t) => n + (Number(doc(t.shot_id)?.data.secs) || 0), 0);
+    const both = (l) => `${sum(l)} credits${usd(l) > 0 ? `, ${cash(usd(l))}` : ""}`;
+    const tile = (big, small, note, cls = "") => h("div", { class: "spendtile " + cls }, h("strong", {}, big), h("span", {}, small), note ? h("span", { class: "sm muted" }, note) : null);
+    const bars = (rows, max) => h("div", { class: "spendrows" }, rows.map(([label, l, href, color, extra]) => h(href ? "a" : "div", { class: "spendrow", href: href || null }, h("span", { class: "sl" }, label), h("span", { class: "sbar", "aria-hidden": "true" }, h("i", { css: { width: Math.max(2, (sum(l) / (max || 1)) * 100) + "%", background: color || "var(--sun)" } })), h("span", { class: "sv" }, both(l)), extra ? h("span", { class: "sm muted sx" }, extra) : null)));
+    const group = (key) => { const m = new Map(); for (const t of all) { const k = key(t); m.set(k, [...(m.get(k) || []), t]); } return [...m.entries()].sort((a, b) => sum(b[1]) - sum(a[1])); };
+    // Day by day
+    const days = Math.min(30, span === "all" ? 30 : Number(span)), day0 = new Date(S.now); day0.setHours(0, 0, 0, 0);
+    const perDay = Array.from({ length: days }, (_, i) => { const a = day0.getTime() - (days - 1 - i) * 864e5, l = all.filter((t) => t.created_at >= a && t.created_at < a + 864e5); return { a, good: sum(l.filter((t) => t.status !== "bad")), bad: sum(l.filter((t) => t.status === "bad")) }; });
+    const top = Math.max(1, ...perDay.map((d) => d.good + d.bad)), dl = (a) => new Date(a).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    const chart = h("div", { class: "spendchart", role: "img", "aria-label": `Credits spent each day for the last ${days} days. The most in one day was ${top}.` }, h("div", { class: "cols" }, perDay.map((d) => h("div", { class: "col", title: `${dl(d.a)}: ${round(d.good + d.bad)} credits${d.bad ? `, ${d.bad} of them thrown out` : ""}` }, h("i", { class: "bad", css: { height: (d.bad / top) * 100 + "%" } }), h("i", { css: { height: (d.good / top) * 100 + "%" } })))),
+      h("div", { class: "axis sm muted" }, h("span", {}, dl(perDay[0].a)), h("span", {}, `Most in a day: ${round(top)} credits`), h("span", {}, "Today")));
+    // Claude's time, from the crew's diary
+    const worked = turns().filter((t) => t.done_at && t.created_at >= from && (who === "all" || t.email === who)), mins = (l) => Math.round(l.reduce((n, t) => n + Math.min(30 * 60e3, Math.max(0, t.done_at - t.created_at)), 0) / 60e3);
+    const eps = group((t) => t.episode_id), kinds = group(takeKind), people = group((t) => t.email);
+    return [h("div", { class: "row end" }, h("h1", {}, "Spend"), btn(usdOf(S.me.email) ? `Your credit: ${cash(usdOf(S.me.email)).replace(/0+$/, "")}` : "Set what a credit costs", priceSheet, "small")),
+      h("p", { class: "lead narrow" }, "Every paid try is written down before it is made, so this is what the Workhouse really spent in Higgsfield credits."),
+      h("div", { class: "row" }, seg("How far back", [["7", "7 days"], ["30", "30 days"], ["all", "All time"]], span, (v) => VIEW.set("spendspan", v)), seg("Whose", [["all", "Everyone"], ...S.members.map((m) => [m.email, m.email === S.me.email ? "You" : m.name])], who, (v) => VIEW.set("spendwho", v))),
+      h("div", { class: "spendtiles" }, tile(String(total), "credits spent", `${all.length} paid ${all.length === 1 ? "try" : "tries"}`),
+        tile(some ? cash(usd(all)) : "$ ?", "in dollars", priced ? "at each person's own credit price" : some ? "only for people who set a credit price" : "Set what a credit costs to see this", some ? "" : "dim"),
+        tile(total ? Math.round((sum(bad) / total) * 100) + "%" : "0%", "thrown out", bad.length ? `${sum(bad)} credits on ${bad.length} ${bad.length === 1 ? "try" : "tries"} the checker said no to` : "Nothing wasted", bad.length ? "warn" : ""),
+        tile(secs ? String(round((total / secs) * 60)) : "0", "credits for a finished minute", secs ? `${Math.floor(secs / 60)}:${String(Math.round(secs % 60)).padStart(2, "0")} of finished clips, everything counted` : "No finished clips in this time")),
+      total ? [sect("Day by day", h("span", { class: "sm muted" }, h("i", { class: "key" }), " kept ", h("i", { class: "key bad" }), " thrown out"), chart),
+        sect("By episode", null, bars(eps.map(([id, l]) => { const e = doc(id), r = e?.data.run; return [e ? title(e) : "An episode in the trash", l, e ? "#episode-" + id : "", "", r?.cap ? `limit ${r.cap}` : ""]; }), sum(eps[0][1]))),
+        sect("By what was made", null, bars(kinds.map(([k, l]) => [k, l, "", KIND_C[k], `${l.length} ${l.length === 1 ? "try" : "tries"}, ${l.filter((t) => t.status === "bad").length} thrown out`]), sum(kinds[0][1]))),
+        people.length > 1 || who === "all" ? sect("By person", null, bars(people.map(([em, l]) => [name(em), l, "", "", usdOf(em) ? `${cash(usdOf(em)).replace(/0+$/, "")} a credit` : "no credit price set"]), sum(people[0][1]))) : null]
+        : h("p", { class: "muted pad8" }, "Nothing was spent in this time."),
+      sect("Claude's time", null, h("div", { class: "box narrow stack" }, h("p", {}, worked.length ? `The helpers worked about ${mins(worked)} ${mins(worked) === 1 ? "minute" : "minutes"} across ${count(worked.length, "job")}.` : "No jobs in this time."),
+        worked.length ? h("div", { class: "spendrows" }, CREW.map((r) => [r, worked.filter((t) => t.role === r.k)]).filter(([, l]) => l.length).map(([r, l]) => h("a", { class: "spendrow", href: "#crew-" + r.k }, h("span", { class: "sl" }, r.n), h("span", { class: "sbar", "aria-hidden": "true" }, h("i", { css: { width: Math.max(2, (mins(l) / Math.max(1, mins(worked))) * 100) + "%", background: r.c } })), h("span", { class: "sv" }, `${mins(l)} min, ${count(l.length, "job")}`)))) : null,
+        h("p", { class: "sm muted" }, "Claude runs on each person's own Claude plan, which is one price a month, so there is no bill for each job. The Workhouse cannot see Claude's tokens. What it can show is how long the helpers worked."))),
+      (S.takes || []).length >= 1000 ? h("p", { class: "sm muted" }, "This counts the newest 1,000 tries.") : null];
+  }
   function crewPage(k) {
     const r = k && crew(k);
     if (k && !r) return null;
@@ -1296,18 +1374,26 @@
           h("p", { class: "sm muted" }, k === "check" ? "A fresh Claude is started for each thing to judge. It is never the one that made it." : "A fresh Claude is started for each job, with only these instructions. It stops when the job is done.", said ? ` Of ${count(said, "job")}: ${own} by the saved agent, ${apart} by a fresh agent, ${said - own - apart} by the helper itself.` : "")),
         sect(k === "check" ? "What I judged" : "What I made", done.length ? h("span", { class: "muted sm" }, count(done.length, "job")) : null, done.length ? h("div", { class: "turns" }, done.slice(0, 80).map((t) => turnRow(t, { face: false }))) : h("p", { class: "muted pad8" }, "No jobs yet. The first one will show up here while it happens."))];
     }
-    const live = turns().filter(turnOn), stepNo = (r) => r.step;
+    const live = turns().filter(turnOn), day0 = new Date(S.now); day0.setHours(0, 0, 0, 0);
+    const today = turns().filter((t) => t.status !== "on" && (t.done_at || t.at) >= day0.getTime()), spentToday = round((S.takes || []).filter((t) => t.status !== "free" && t.created_at >= day0.getTime()).reduce((n, t) => n + t.credits, 0));
     const card = (r) => {
-      const mine = turns().filter((t) => t.role === r.k), on = mine.find(turnOn), last = mine.find((t) => t.status !== "on"), e = on && doc(on.episode_id), c = castFor(r.k);
-      return h("a", { class: "crewcard" + (on ? " on" : ""), href: "#crew-" + r.k }, h("span", { class: "steptag" }, stepNo(r)), crewFace(r.k, "big" + (on ? " on" : "")), h("strong", {}, r.n), c ? h("span", { class: "sm muted" }, `Played by ${title(c)}`) : null, h("p", { class: "sm" }, r.does.replace(/^I /, "").replace(/^./, (x) => x.toUpperCase())),
-        h("span", { class: "cstate" + (on ? " on" : "") }, on ? `Working now${e ? " on " + title(e) : ""}` : last ? `Last job ${ago(last.done_at || last.at)}` : "No jobs yet"));
+      const mine = turns().filter((t) => t.role === r.k), ons = mine.filter(turnOn), on = ons[0], last = mine.find((t) => t.status !== "on"), e = on && doc(on.episode_id), c = castFor(r.k), n = mine.filter((t) => t.status !== "on").length;
+      return h("a", { class: "crewcard" + (on ? " on" : ""), href: "#crew-" + r.k, css: { "--c": r.c } }, h("span", { class: "steptag" }, r.step),
+        h("span", { class: "stagepic" }, crewFace(r.k, "big" + (on ? " on" : "")), ons.length > 1 ? h("b", { class: "many", title: `${ons.length} of them working at once` }, "x" + ons.length) : null),
+        h("strong", {}, r.n), c ? h("span", { class: "sm muted" }, `Played by ${title(c)}`) : null,
+        on ? h("span", { class: "bubble" }, turnText(on), ons.length > 1 ? `, and ${ons.length - 1} more` : "") : h("p", { class: "sm" }, r.does.replace(/^I /, "").replace(/^./, (x) => x.toUpperCase())),
+        h("span", { class: "cstate" + (on ? " on" : "") }, on ? `Working now${e ? " on " + title(e) : ""}` : last ? `Last job ${ago(last.done_at || last.at)}` : "No jobs yet", !on && n ? h("span", { class: "muted" }, `, ${count(n, "job")}`) : null));
     };
-    const you = h("div", { class: "crewcard you" }, h("span", { class: "steptag" }, "Step 4"), face(S.me.email, "big"), h("strong", {}, "You"), h("p", { class: "sm" }, "Watch the rough cartoon, give your OK and set the spending limit. Nothing is paid for before this."), h("span", { class: "cstate" }, "Only a person can do this"));
+    const you = h("div", { class: "crewcard you" }, h("span", { class: "steptag" }, "Step 4"), h("span", { class: "stagepic" }, face(S.me.email, "big")), h("strong", {}, "You"), h("p", { class: "sm" }, "Watch the rough cartoon, give your OK and set the spending limit. Nothing is paid for before this."), h("span", { class: "cstate" }, "Only a person can do this"));
     const line = CREW.filter((r) => r.k !== "check");
-    return [h("h1", {}, "The crew"),
-      h("p", { class: "lead narrow" }, "Ten helpers take an episode from a pitch to a finished video. Each one is a fresh Claude with one job and only its own instructions. They run in your own Claude, on your own plan, and stop when the job is done."),
-      live.length ? h("div", { class: "turns" }, live.map((t) => turnRow(t, { who: true }))) : null,
+    const fresh = turns().filter((t) => t.status === "done" && doc(t.ref) && (isImg(doc(t.ref)) || isVid(doc(t.ref)))).slice(0, 14);
+    return [h("div", { class: "floorhead" + (live.length ? " on" : "") },
+        h("div", { class: "grow" }, h("h1", {}, "The crew"), h("p", { class: "lead" }, "Ten helpers take an episode from a pitch to a finished video. Each one is a fresh Claude with one job and only its own instructions. They run in your own Claude, on your own plan, and stop when the job is done.")),
+        h("div", { class: "floornow" }, h("span", { class: "livepill" + (live.length ? " on" : "") }, h("i"), live.length ? `${live.length} working now` : "Everyone is resting"),
+          h("div", { class: "floorstats" }, h("span", {}, h("strong", {}, String(today.length)), ` ${today.length === 1 ? "job" : "jobs"} today`), h("a", { href: "#spend" }, h("strong", {}, String(spentToday)), " credits today")))),
       h("div", { class: "crewgrid" }, line.slice(0, 4).map(card), you, line.slice(4).map(card), card(crew("check"))),
+      live.length ? sect("Happening now", live.length > 6 ? h("span", { class: "muted sm" }, `Showing 6 of ${live.length}`) : null, h("div", { class: "turns two" }, live.slice(0, 6).map((t) => turnRow(t, { who: true })))) : null,
+      fresh.length ? sect("Fresh from the crew", null, h("div", { class: "freshrow" }, fresh.map((t) => { const f = doc(t.ref), r = crew(t.role); return h("button", { type: "button", class: "freshpic", "aria-label": `${t.what}, by ${r.n}`, title: `${t.what}, by ${low(r.n)}`, onclick: () => openFile(f.id) }, pic(f) || icon("play"), isVid(f) ? h("i") : null, h("span", { class: "who" }, crewFace(t.role, "sm"))); }))) : null,
       crewStory() || h("p", { class: "muted pad8" }, "Nobody has had a job yet. When Claude works on an episode, each job shows up here while it happens.")];
   }
 
@@ -1355,7 +1441,7 @@
       const link = (hash, ic, t, sub) => h("a", { class: "rowlink", href: "#" + hash }, inner(ic, t, sub)), act = (fn, ic, t, sub) => h("button", { type: "button", class: "rowlink", onclick: fn }, inner(ic, t, sub));
       return [h("h1", {}, "More"),
         sect(s ? title(s) : "All shows", null, h("div", { class: "rows" }, link(base + "/files", "file", "Files", count(files(inn).length, "file")), link(base + "/prompts", "prompt", "Prompts", "Ones that worked"), s && link(base + "/about", "shows", "About this show", "Its name, cover and rules"))),
-        sect("Everyone", null, h("div", { class: "rows" }, link("chat", "chat", "Chat", fresh ? `${fresh} new` : "For anything not about one episode"), link("todo", "todo", "To-dos", todo ? `${todo} open` : "All clear"), link("know", "book", "Good to know", "What we've learned"), link("crew", "star", "The crew", turns().some(turnOn) ? "Working now" : "Who does what, and what they made"))),
+        sect("Everyone", null, h("div", { class: "rows" }, link("chat", "chat", "Chat", fresh ? `${fresh} new` : "For anything not about one episode"), link("todo", "todo", "To-dos", todo ? `${todo} open` : "All clear"), link("know", "book", "Good to know", "What we've learned"), link("crew", "star", "The crew", turns().some(turnOn) ? "Working now" : "Who does what, and what they made"), link("spend", "clock", "Spend", "Credits, dollars and Claude's time"))),
         sect("Add", null, h("div", { class: "rows" }, act(() => upload(ctx()), "up", "Upload files", "Videos, pictures, songs"), act(addMenu, "plus", "Add something else", "An episode, a character, a prompt, a show"))),
         sect("Shows", null, h("div", { class: "cards trio" }, by("show").map(showCard), newShow())),
         sect("Settings", null, h("div", { class: "rows" }, link("people", "star", "People and settings", "Who's in, your Claude, trash and backups"))),
@@ -1529,7 +1615,7 @@
     const scenes = scenesOf(e.id).filter((s) => s.head).length, secs = list.reduce((n, s) => n + shotSecs(s), 0);
     const row = (tabName, t, sub) => h("a", { class: "rowlink", href: `#${base}/${tabName}` }, h("strong", { class: "grow" }, t), h("span", { class: "muted" }, sub), icon("next"));
     return [h("div", { class: "top" }, crumb(showHash(e.show_id, "episodes"), "Episodes"), h("div", { class: "row nowrap" }, h("div", { class: "grow" }, quiet(e, "title", note, { class: "quiet h1", "aria-label": "Episode title" })), note, ibtn("more", "More", more)), sixPills(e)),
-      h("div", { class: "epmain" }, h("div", { class: "stack stagebox" }, stage), panel(e)), castBox(e), sectionsBox(e),
+      h("div", { class: "epmain" }, h("div", { class: "stack stagebox" }, stage), panel(e)), castBox(e), previewBox(e), sectionsBox(e),
       h("div", { class: "rows" }, row("script", "Script", scriptOf(e) ? (scenes ? count(scenes, "scene") : "Written") : "Not written yet"), row("shots", "Storyboard", list.length ? `${count(list.length, "shot")}, ${clock(secs)}` : "No shots yet"),
         row("wire", "Rough cartoon", e.data.wire ? "Watch it or change the text behind it" : "Not made yet"), fs.length ? row("files", "Files", count(fs.length, "file")) : null),
       h("section", { class: "stack epnotes" }, h("div", { class: "row end" }, h("h2", {}, "Notes"), others().length ? h("button", { type: "button", class: "link", onclick: () => tell(doc(e.id) || e) }, others().length > 1 ? "Send it to someone" : `Send it to ${others()[0].name}`) : null),
@@ -1670,9 +1756,9 @@
 
   const still = (f) => pic(f, { draggable: "false" });
   function frame(s, i, ids) {
-    const f = doc(s.data.file), n = comments(s.id).length;
+    const real = doc(s.data.file), f = real || doc(s.data.preview), n = comments(s.id).length;
     return h("button", { type: "button", class: "frame", "data-shot": s.id, onclick: () => openShot(s.id, ids) },
-      h("span", { class: "pic" }, still(f) || h("span", { class: "todo" }, icon("file"), "Needs a picture"), i != null && h("b", {}, String(i + 1)), f && isVid(f) && h("i"), h("em", {}, `${s.data.secs || 0}s`)), h("span", { class: "what" }, s.data.what || "Describe this shot"), capOf(s) && h("q", {}, capOf(s)), h("span", { class: "sm muted meta" }, h("span", { class: "dot2 " + (DOT[s.data.status] || "") }, makerOf(s) ? `${makerOf(s) === S.me.email ? "You are" : name(makerOf(s)) + " is"} making it` : s.data.status || "To do"), n ? h("span", {}, icon("chat"), n) : null));
+      h("span", { class: "pic" }, still(f) || h("span", { class: "todo" }, icon("file"), "Needs a picture"), !real && f ? h("u", { class: "pretag" }, "Preview") : null, i != null && h("b", {}, String(i + 1)), f && isVid(f) && h("i"), h("em", {}, `${s.data.secs || 0}s`)), h("span", { class: "what" }, s.data.what || "Describe this shot"), capOf(s) && h("q", {}, capOf(s)), h("span", { class: "sm muted meta" }, h("span", { class: "dot2 " + (DOT[s.data.status] || "") }, makerOf(s) ? `${makerOf(s) === S.me.email ? "You are" : name(makerOf(s)) + " is"} making it` : s.data.status || "To do"), n ? h("span", {}, icon("chat"), n) : null));
   }
   /** The pictures you can drag onto the board. */
   function picTray(e, kit, strip) {
@@ -1707,7 +1793,7 @@
     const hush = () => { try { speechSynthesis.cancel(); } catch { /* no voices here */ } };
     const say = (s) => { hush(); if (!aloud || !capOf(s)) return; try { speechSynthesis.speak(new SpeechSynthesisUtterance(capOf(s))); } catch { /* no voices here */ } };
     const show = (n) => {
-      i = Math.max(0, Math.min(list.length - 1, n)); t = 0; const s = list[i], f = doc(s.data.file), small = f && thumb(f);
+      i = Math.max(0, Math.min(list.length - 1, n)); t = 0; const s = list[i], f = doc(s.data.file) || doc(s.data.preview), small = f && thumb(f);
       screen.querySelectorAll("video").forEach((v) => v.pause());
       if (f && isVid(f)) { const v = h("video", { src: src(f), poster: small, playsinline: true }); screen.replaceChildren(v); v.volume = aloud ? 0.25 : 1; if (going) v.play().catch(() => { v.muted = true; v.play().catch(() => {}); }); }
       else screen.replaceChildren(f ? h("img", { src: src(f), alt: "", css: small ? { "background-image": `url("${small}")` } : {} }) : h("div", { class: "card2" }, h("strong", {}, `Shot ${i + 1}`), h("p", {}, s.data.what || "Nothing here yet")));
@@ -2074,12 +2160,13 @@
     const r = route(), seen = Number(ls.get("chat") || 0), fresh = r.key === "chat" ? 0 : comments("chat").filter((c) => c.id > seen && c.email !== S.me.email).length, notes = waiting().length, s = doc(myShow()), base = s ? "show-" + s.id : "show-all";
     document.title = (notes ? `(${notes}) ` : "") + "The Workhouse";
     document.body.classList.add("one");
-    const on = r.key === "home" ? "home" : r.key === "pick" ? "pick" : r.key === "character" || (r.key === "show" && r.tab === "characters") ? "cast" : r.key === "episode" || r.key === "file" || (r.key === "show" && (!r.tab || r.tab === "episodes")) ? "eps" : "more";
+    const on = r.key === "home" ? "home" : r.key === "crew" ? "crew" : r.key === "pick" ? "pick" : r.key === "character" || (r.key === "show" && r.tab === "characters") ? "cast" : r.key === "episode" || r.key === "file" || (r.key === "show" && (!r.tab || r.tab === "episodes")) ? "eps" : "more";
     const faces = () => S.members.filter((m) => m.last_seen).sort((a, b) => Number(a.email === S.me.email) - Number(b.email === S.me.email)).map((m) => { const here = S.now - m.last_seen < 45000, f = face(m.email, here ? "" : "away"); f.title = here ? `${m.name} is here` : `${m.name} was here ${ago(m.last_seen)}`; return f; });
-    const k = JSON.stringify([on, base, s && title(s), fresh, notes, toPick().length, by("show").map((x) => [x.id, title(x)]), S.members.map((m) => [m.email, m.name, S.now - m.last_seen < 45000])]);
+    const working = turns().filter(turnOn).length;
+    const k = JSON.stringify([on, base, s && title(s), fresh, notes, working, toPick().length, by("show").map((x) => [x.id, title(x)]), S.members.map((m) => [m.email, m.name, S.now - m.last_seen < 45000])]);
     if (head.k === k) return; head.k = k;
     const item = (key, hash, ic, t, n) => h("a", { href: "#" + hash, "aria-current": on === key ? "page" : null }, icon(ic), h("span", {}, t), n ? h("b", {}, String(n)) : null);
-    const nav = () => [item("home", "home", "home", "Home", notes), item("pick", "pick", "idea", "Ideas", toPick().length), item("eps", base + "/episodes", "episode", "Episodes"), item("cast", base + "/characters", "character", "Cast"), item("more", "more", "more", "More", fresh)];
+    const nav = () => [item("home", "home", "home", "Home", notes), item("pick", "pick", "idea", "Ideas", toPick().length), item("eps", base + "/episodes", "episode", "Episodes"), item("cast", base + "/characters", "character", "Cast"), item("crew", "crew", "star", "Crew", working), item("more", "more", "more", "More", fresh)];
     const pickShow = (id) => () => { ls.set("show", id); head.k = null; if (route().key === "home") draw(); else go("home"); };
     const shows = by("show").length ? h("button", { type: "button", class: "showbtn", "aria-label": `Show: ${s ? title(s) : "All shows"}. Change it`, onclick: (ev) => menu(ev, [...by("show").map((x) => [h("span", { class: "chip" }, pic(doc(x.data.cover)) || blank(x.id, "shows")), title(x), pickShow(x.id)]), ["shows", "All shows", pickShow("all")], ["plus", "New show", () => add("show")]]) }, h("span", {}, s ? title(s) : "All shows"), icon("caret")) : null;
     $("#side").replaceChildren();
@@ -2099,6 +2186,7 @@
     if (r.key === "file") { const f = doc(r.id); out = showPage(doc(f?.show_id), "files"); if (hash !== lastHash) setTimeout(() => openFile(r.id), 0); }
     else if (r.key === "show") out = r.id === "all" ? showPage(null, r.tab) : doc(r.id)?.kind === "show" ? showPage(doc(r.id), r.tab) : null;
     else if (r.key === "crew") out = crewPage(r.id);
+    else if (r.key === "spend") out = spendPage();
     else if (r.id) { const d = doc(r.id); out = d?.kind === r.key ? { episode: episodePage, character: characterPage, guide: guidePage }[r.key]?.(d, r.tab) : null; }
     else out = (pages[r.key] || pages.home)();
     if (!out) out = [none("home", "That was moved to the trash or does not exist."), h("div", { class: "row mid" }, btn("Go home", () => go("home")))];

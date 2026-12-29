@@ -13,7 +13,7 @@ Client review portal for Genvyd. Separate from the marketing site (`genvyd-websi
   token, so only the Worker can read it. The Worker proxies media with Range support.
 - `public/`: plain HTML, CSS, JS. No build step. Hash routing.
 - `migrations/`: D1 schema. `npm run deploy` applies migrations then deploys.
-  0002 campaigns, 0003 item_tags, 0004 notify_state, 0005 files/views/email_alerts, 0006 members.welcomed_at, 0007 hidden, 0008 copy_items/copy_campaigns, 0009 rebuilds item_status to allow the 'rejected' (No) status, 0010 copy_items.ad_path/source + copy_imports, 0011 file_ids/file_renames + comments.parent_id, 0012 copy_items.card, 0013 campaign_summaries + campaign_events (append only), 0014 campaign_summaries.covered, 0015 results_views, 0016 invoices + portal_settings, 0017 invoices.stripe_* + stripe_state, 0018 files.held/released_at/released_by, 0019 to 0025 Workhouse. All keep existing data.
+  0002 campaigns, 0003 item_tags, 0004 notify_state, 0005 files/views/email_alerts, 0006 members.welcomed_at, 0007 hidden, 0008 copy_items/copy_campaigns, 0009 rebuilds item_status to allow the 'rejected' (No) status, 0010 copy_items.ad_path/source + copy_imports, 0011 file_ids/file_renames + comments.parent_id, 0012 copy_items.card, 0013 campaign_summaries + campaign_events (append only), 0014 campaign_summaries.covered, 0015 results_views, 0016 invoices + portal_settings, 0017 invoices.stripe_* + stripe_state, 0018 files.held/released_at/released_by, 0019 to 0026 Workhouse. All keep existing data.
 
 ## Roles
 
@@ -577,6 +577,16 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   the edit). A shot whose line has a speaker with a sample (`speakers()`, names in front of the lines) gets its voices made before its clip: a take keyed `voice:<shot id>`
   (`start_take` with `voice: true`, `VOICE_COST` in the estimates, saved as an audio file and as the shot's `data.voice`), by the voice actor (`ROLES.voice`, saved agent voice-actor,
   no checker because nobody can hear). The clip job then passes that audio and no voice words. The step pills on the episode page are links now, with Characters among them (`sixPills()`).
+  Several at once: `next_step` hands out up to `LANES` jobs together ("DO THESE N JOBS AT THE SAME TIME", one agent each; `data.lanes` on an episode, 1 to 6, 1 = one after
+  the other): place pictures, and for each shot its start picture and its voices side by side, then its clip. Shots that share a framing wait for the first one's picture.
+  `handOut()` writes one diary line per job, and a try starting never closes the others (only a new handout sweeps what was left open).
+  Preview pictures (`previewOf()`, `savePreview()`, `markPreview()`; page `previewBox()`): after the wireframe and before the OK, `next_step` hands out one free picture for each
+  framing (the connector's `save_preview`; `not_free` sets `previewsNo` to that person and none are made for them, `failed` sets `previewSkip`). The file carries `previewFor`, the
+  shots `preview`. A person answers on the episode (`POST doc/:shotId/preview` {v: yes / no / "", why}; `previewOk`, `previewOkAt`, `previewWhy`, `previewAskBy` are server only):
+  yes makes it the start picture of every shot with that framing (so that picture is not paid for), no leaves words that the picture maker's job carries. `data.noPreviews` turns them off.
+  Spend (`#spend`, `spendPage()`): adds up `work_takes` as credits and dollars by day, episode, kind and person, plus the helpers' minutes from `work_turns`. Each person types what
+  a credit costs them (`POST me/price` {usd}, `work_members.credit_usd`, migration 0026). The Workhouse cannot see Claude's tokens and says so.
+  The crew page is the floor: a head with who is working now, one station for each helper (several at once show "x3"), what is happening now, fresh work, and the diary. Crew is in the menu.
   The checker's bar (`BAR`): bad only for what a viewer would notice; small background things are notes, passed on through `finish_take` `why` on a good try.
 - Start here (`src/start.ts`, migration 0024): a button runs the person's own Claude in the background. Each person saves one task in their Claude account
   with an API trigger and puts its Fire URL and token in People and settings (`startBox()`). `POST start/go` writes the request to `work_jobs`, then calls that URL;

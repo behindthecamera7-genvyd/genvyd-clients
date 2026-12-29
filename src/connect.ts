@@ -12,7 +12,7 @@
 import {
   type WorkEnv, type Doc, CLAIM_FOR, type Data, type Member, Fail, ID, KINDS, LABEL, TYPES, KIT_DIR,
   bulk, bump, claim, cleanData, importFile, extOf, getDoc, insert, link, log, media, nasHeaders, nasUrl, newId, now, readText, save, str, titleOf, view, picksOf, pickIdea } from "./workhouse";
-import { elNo, elOf, endTurn, finishTake, isChar, nextStep, startTake } from "./engine";
+import { elNo, elOf, endTurn, finishTake, isChar, nextStep, savePreview, startTake } from "./engine";
 import { nextRequest, report } from "./start";
 
 const HOUR = 3600_000;
@@ -427,6 +427,11 @@ const TOOLS: Record<string, Tool> = {
       await claim(env, me, await getDoc(env, s.id), a.release !== true);
       return a.release === true ? "Given back." : `It is yours for two days. Everyone can see you are making it. When it is done, use save_from_higgsfield with shot_id ${s.id}.`;
     },
+  },
+  save_preview: {
+    title: "Save a preview picture", description: "Saves the free preview picture of a shot, made before the plan is approved so the people can see it. Only for the preview jobs that next_step hands out. With not_free true it notes that previews are not free on this account, and with failed true that nothing came out.", write: true, need: ["shot_id"],
+    props: { shot_id: S("The shot the job named"), url: S("The result link of the picture"), prompt: S("The full prompt"), model: S("The model, such as Nano Banana"), not_free: { type: "boolean", description: "true when the picture would cost credits: nothing was made" }, failed: { type: "boolean", description: "true when nothing came out" }, why: S("With failed: what went wrong"), done_by: OWN },
+    async run(env, me, a) { if (!a.not_free && !a.failed && !str(a.url, 1000)) throw new Fail(400, "Give the link of the picture, or not_free true, or failed true."); return savePreview(env, me, a); },
   },
   save_from_higgsfield: {
     title: "Save a Higgsfield result", description: "Copies a finished Higgsfield picture, clip or sound into the Workhouse from its result link, with the prompt that made it. Give shot_id to put it on that shot.", write: true, need: ["url", "title"],
