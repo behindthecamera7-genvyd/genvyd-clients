@@ -118,7 +118,9 @@ function strangers(docs: View[], list: View[], chars: View[], e: View): string[]
   const skip = new Set([...NOT_CAST, ...(Array.isArray(e.data.notCast) ? e.data.notCast : []).map(plainName)]);
   const names = [...docs.filter((d) => d.kind === "line" && d.data.t === "say" && !d.data.who).map((d) => d.data.by), ...list.flatMap((s) => (Array.isArray(s.data.cast) ? s.data.cast : []))];
   const out = new Map<string, string>();
-  for (const n of names) { const p = plainName(n); if (p && !known.has(String(n)) && !known.has(p) && !skip.has(p)) out.set(p, str(n, 60)); }
+  // "MILO AND THEO" is two people, not one new character.
+  const parts = (n: unknown) => (!plainName(n) || known.has(String(n)) || known.has(plainName(n)) ? [] : String(n).split(/\s*(?:,|&|\/|\band\b)\s*/i).map((x) => x.trim()).filter(Boolean));
+  for (const n of names) for (const x of parts(n)) { const p = plainName(x); if (p && !known.has(p) && !skip.has(p)) out.set(p, str(x, 60)); }
   return [...out.values()].slice(0, 12);
 }
 /** A person's answer on a new character's look, from the page only. */

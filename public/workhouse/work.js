@@ -1083,19 +1083,43 @@
       t, h("p", { class: "sm muted" }, "A new picture costs about 2 credits and comes out of the limit you approved. Nothing with this character is animated until you or someone else approves the look."), h("button", { class: "btn hot" }, "Ask for a new picture")), { light: true });
     t.focus();
   }
+  // Everyone in an episode: who talks in the script and who stands in a shot, with what Claude will use for each.
+  const NOT_CAST = new Set(["all", "everyone", "everybody", "kids", "someone", "narrator", "both", "voice", "crowd"]);
+  const nice = (n) => { const s = String(n).trim(); return s === s.toUpperCase() ? s.toLowerCase().replace(/(^|[\s-])[a-z]/g, (m) => m.toUpperCase()) : s; };
+  function castIn(e) {
+    const chars = by("character").filter((c) => !e.show_id || c.show_id === e.show_id), skip = new Set([...NOT_CAST, ...(Array.isArray(e.data.notCast) ? e.data.notCast : []).map(flatName)]);
+    const got = new Map(), odd = new Map();
+    const find = (n) => { const c = doc(String(n)); if (c?.kind === "character") return c; const f = flatName(n), same = chars.find((x) => flatName(title(x)) === f); if (same) return same; const word = chars.filter((x) => flatName(title(x)).split(" ").includes(f)); return word.length === 1 ? word[0] : word.length ? "many" : null; };
+    const split = (n) => (find(n) ? [n] : String(n).split(/\s*(?:,|&|\/|\band\b)\s*/i).map((x) => x.trim()).filter(Boolean));
+    const see = (n, k, once) => { for (const part of split(n)) { const f = flatName(part); if (!f || skip.has(f)) continue; const c = find(part); if (c === "many") continue; const key = c ? c.id : "?" + f; if (once.has(key)) continue; once.add(key); const map = c ? got : odd, x = map.get(key) || (c ? { c, shots: 0, lines: 0 } : { name: nice(part), shots: 0, lines: 0 }); x[k]++; map.set(key, x); } };
+    for (const l of linesOf(e.id)) if (l.data.t === "say" && (l.data.who || l.data.by)) see(l.data.who || l.data.by, "lines", new Set());
+    for (const s of shots(e.id)) { const once = new Set(); for (const n of Array.isArray(s.data.cast) ? s.data.cast : []) see(n, "shots", once); }
+    const big = (x, y) => y.shots + y.lines - x.shots - x.lines;
+    return { got: [...got.values()].sort(big), odd: [...odd.values()].sort(big) };
+  }
   function castBox(e) {
-    const l = newCast(e); if (!l.length) return null;
-    const wait = l.filter((c) => lookWait(c) && !needsFace(c)).length;
-    return sect("New characters", h("span", { class: "muted sm" }, wait ? `${count(wait, "look")} to approve` : l.every((c) => c.data.lookAt) ? "All approved" : "Pictures come after your OK"), h("div", { class: "newcast" }, l.map((c) => {
+    const fresh = newCast(e), { got, odd } = castIn(e), rest = got.filter((x) => !fresh.includes(x.c)); if (!fresh.length && !rest.length && !odd.length) return null;
+    const wait = fresh.filter((c) => lookWait(c) && !needsFace(c)).length, used = (x) => (x.shots ? `In ${count(x.shots, "shot")}` : `Talks ${count(x.lines, "time")}`);
+    const rich = fresh.length ? h("div", { class: "newcast" }, fresh.map((c) => {
       const p = charPic(c), ok = !!c.data.lookAt, ask = !ok && c.data.lookWhy, ready = !ok && !needsFace(c);
       return h("div", { class: "newchar" + (ready ? " ready" : "") }, h("a", { class: "ncpic", href: "#character-" + c.id, "aria-label": "Open " + title(c) }, p || h("span", { class: "muted sm" }, "No picture yet")),
-        h("div", { class: "stack grow" }, h("div", { class: "row" }, h("a", { href: "#character-" + c.id }, h("strong", {}, title(c))), h("span", { class: "tchip " + (ok ? "ok" : ready ? "on" : "") }, ok ? `Look approved by ${name(c.data.lookBy)}` : ask ? "Change asked" : ready ? "Waiting for your eye" : "Not drawn yet")),
+        h("div", { class: "stack grow" }, h("div", { class: "row" }, h("a", { href: "#character-" + c.id }, h("strong", {}, title(c))), h("span", { class: "tchip" }, "New"), h("span", { class: "tchip " + (ok ? "ok" : ready ? "on" : "") }, ok ? `Look approved by ${name(c.data.lookBy)}` : ask ? "Change asked" : ready ? "Waiting for your eye" : "Not drawn yet")),
           c.data.prompt ? h("p", { class: "sm muted nclook" }, c.data.prompt) : null,
           ok ? h("p", { class: "sm muted" }, c.data.element ? `Saved in Higgsfield as a character${c.data.elementBy ? ` (${name(c.data.elementBy)}'s account)` : ""}, so every shot uses the same one.` : c.data.elementNo ? "Could not be saved in Higgsfield as a character, so their picture is used as the reference." : "Next, Claude saves them in Higgsfield as a character, so every shot uses the same one.") : null,
           ask ? h("p", { class: "sm" }, `${name(c.data.lookAskBy)} asked: ${c.data.lookWhy}`) : null,
           !ok && !p ? h("p", { class: "sm muted" }, "The character designer makes their picture first, right after you approve the plan. Nothing with them is animated until you or someone else approves the look.") : null,
           p && !ask ? h("div", { class: "row" }, !ok && btn("Looks good", guard(async () => { await api(`doc/${c.id}/look`, { v: "yes" }); await sync(true); toast(`${title(c)} is approved.`); }), "hot small"), btn(ok ? "Change the look" : "Needs changes", () => askLook(c), "small")) : null));
-    })));
+    })) : null;
+    const chip = (x) => { const c = x.c, p = charPic(c), mine = c.data.element && c.data.elementBy === S.me.email;
+      const [cls, what, more] = mine ? ["on", "In your Higgsfield", "Claude uses the saved character"] : c.data.element ? ["", c.data.elementBy ? `In ${name(c.data.elementBy)}'s Higgsfield` : "In Higgsfield", p ? "Your Claude uses their picture" : "Your Claude has no picture to go by"] : p ? ["", "Picture only", "Claude uses their picture"] : ["bad", "No picture yet", "Claude would make them up"];
+      return h("a", { class: "castchip", href: "#character-" + c.id }, h("span", { class: "cpic" }, p || "?"), h("span", { class: "stack grow" }, h("strong", {}, title(c)), h("span", { class: "sm hfline " + cls }, what), h("span", { class: "sm muted" }, `${more}. ${used(x)}.`))); };
+    const stray = (x) => h("div", { class: "castchip odd" }, h("span", { class: "cpic" }, "?"), h("span", { class: "stack grow" }, h("strong", {}, x.name), h("span", { class: "sm hfline bad" }, "No character page"), h("span", { class: "sm muted" }, `Claude would make them up fresh in every shot. ${used(x)}.`),
+      h("span", { class: "row" }, btn("Add a page", () => add("character", { show_id: e.show_id, data: { name: x.name } }), "small hot"), btn("Not a character", guard(async () => { await api("doc/" + e.id, { set: { notCast: [...new Set([...(Array.isArray(e.data.notCast) ? e.data.notCast : []), x.name])] } }); await sync(true); }), "small"))));
+    const n = fresh.length + rest.length + odd.length, any = [...fresh, ...rest.map((x) => x.c)].some((c) => c.data.element);
+    return h("section", { class: "stack castsec" }, h("div", { class: "row end" }, h("h2", {}, "Characters in this episode"), h("span", { class: "muted sm" }, wait ? `${count(wait, "look")} to approve` : odd.length ? `${odd.length} with no page` : count(n, "character"))),
+      odd.length ? h("p", { class: "sm castwarn" }, `${odd.length === 1 ? `${odd[0].name} has` : `${odd.length} names have`} no character page. With nothing to go by, Claude draws them differently in every shot. Add a page with a picture before making clips.`) : null,
+      rich, odd.length ? h("div", { class: "epcast" }, odd.map(stray)) : null, rest.length ? h("div", { class: "epcast" }, rest.map(chip)) : null,
+      any ? h("p", { class: "sm muted" }, "A character saved in Higgsfield only works in the account that made it. In anyone else's, Claude uses the character's picture.") : null);
   }
   function sectionsBox(e) {
     const secs = sectionsOf(e), l = shots(e.id); if (!secs.length || !l.some((s) => isClip(s) || hasPic(s))) return null;
