@@ -805,8 +805,16 @@
   // Claude does the work through the connector (next_step). The only thing decided here is the OK to spend, with a limit.
   const takesFor = (id) => (S.takes || []).filter((t) => t.episode_id === id);
   // Spend: every paid try is written down before it is made, so this is what the Workhouse really spent.
-  const usdOf = (email) => { const m = S.members.find((x) => x.email === email); return m && m.credit_usd > 0 ? m.credit_usd : 0; };
+  // Higgsfield's list prices: name, credits a month, dollars a month billed monthly, dollars a month billed yearly. Checked 2026-12-29.
+  const PLANS = { starter: ["Starter", 270, 19, 19], plus: ["Plus", 1200, 59, 30], ultra: ["Ultra", 3000, 129, 45], team: ["Team", 1000, 55, 45], scale: ["Scale", 2500, 119.99, 80] };
+  const planKey = (m) => { const p = String((m && m.hf_plan) || "").toLowerCase(); return Object.keys(PLANS).find((k) => p.includes(k)) || ""; };
+  /** What one credit costs a person: a price they typed, else their plan's price divided by its credits, else Plus as an estimate. */
+  const priceOf = (email) => { const m = S.members.find((x) => x.email === email); if (m && m.credit_usd > 0) return { usd: m.credit_usd, how: "own" }; const k = planKey(m), P = PLANS[k || "plus"], yearly = !!(m && m.hf_yearly); return { usd: P[yearly ? 3 : 2] / P[1], how: k ? "plan" : "guess", key: k || "plus", plan: P[0], credits: P[1], pay: P[yearly ? 3 : 2], yearly }; };
+  const usdOf = (email) => priceOf(email).usd;
+  const planLine = (email) => { const p = priceOf(email); return p.how === "own" ? `${cent(p.usd)} a credit` : `${p.plan}${p.how === "guess" ? " (a guess)" : ""}, $${p.pay} a month${p.yearly ? ", paid by the year" : ""}`; };
   const cash = (n) => "$" + (n >= 100 ? Math.round(n).toLocaleString() : n.toFixed(2));
+  /** The price of one credit, which needs a third decimal. */
+  const cent = (n) => "$" + n.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
   const takeKind = (t) => (t.shot_id.startsWith("place:") ? "Places" : t.shot_id.startsWith("frame:") ? "Start pictures" : t.shot_id.startsWith("voice:") ? "Voices" : t.shot_id.startsWith("char:") ? "New characters" : "Clips");
   const KIND_C = { Clips: "#ff8a00", "Start pictures": "#2f6fed", Places: "#0f9d76", Voices: "#0e7490", "New characters": "#b4489e" };
   const isClip = (s) => { const f = doc(s.data.file); return !!f && isVid(f); };
@@ -1162,7 +1170,8 @@
     const groups = new Map();
     l.forEach((s, i) => { const f = doc(s.data.preview); if (!f || !isImg(f)) return; const g = groups.get(f.id) || { f, shots: [], nums: [] }; g.shots.push(s); g.nums.push(i + 1); groups.set(f.id, g); });
     const list = [...groups.values()], bare = l.filter((s) => !hasPic(s) && !isClip(s) && !doc(s.data.preview)).length, run = !!e.data.run, off = !!e.data.noPreviews;
-    if (!list.length && run) return null;
+    if (!list.length && run && !bare) return null;
+    const askd = !!e.data.previewsAskAt, want = (v) => guard(async () => { await api(`doc/${e.id}/previews`, { v }); await sync(true); toast(v ? "Claude makes them first the next time it runs on this episode." : "Taken back."); });
     const flip = (v) => guard(async () => { await api("doc/" + e.id, { set: { noPreviews: v } }); await sync(true); });
     const card = (g) => { const s = g.shots[0], ok = !!s.data.previewOk, ask = s.data.previewWhy, used = g.shots.some((x) => x.data.file === g.f.id);
       const say = (v) => guard(async () => { await api(`doc/${s.id}/preview`, { v }); await sync(true); if (v === "yes") toast("It is the start picture now, so that one is not paid for."); });
@@ -1172,9 +1181,12 @@
           h("div", { class: "row" }, !ok && btn("Looks right", say("yes"), "small hot"), !ask && btn("Needs changes", () => askPreview(s), "small"), (ok || ask) && btn("Undo", say(""), "small")))); };
     const okN = list.filter((g) => g.shots[0].data.previewOk).length;
     return h("section", { class: "stack prevsec" }, h("div", { class: "row end" }, h("h2", {}, "Preview pictures"), h("span", { class: "muted sm" }, list.length ? `${okN} of ${list.length} look right` : "Free")),
-      h("p", { class: "sm muted narrow" }, "A free picture of each framing, so you can see the episode before you approve it. Looks right makes it the start picture, and that picture is not paid for. Needs changes leaves a note for the picture maker."),
+      h("p", { class: "sm muted narrow" }, run ? "A free picture of each framing that is not made yet, so you can see a shot before its real picture is paid for. Looks right makes it the start picture, and that picture is not paid for. Needs changes leaves a note for the picture maker." : "A free picture of each framing, so you can see the episode before you approve it. Looks right makes it the start picture, and that picture is not paid for. Needs changes leaves a note for the picture maker."),
       list.length ? h("div", { class: "prevgrid" }, list.map(card)) : null,
-      run ? null : off ? h("div", { class: "row" }, h("p", { class: "sm muted grow" }, "Preview pictures are off for this episode."), btn("Turn them on", flip(false), "small"))
+      run ? (e.data.previewsNo ? h("p", { class: "sm castwarn" }, `Preview pictures are not free on ${name(e.data.previewsNo)}'s Higgsfield plan, so none were made there. Someone whose plan has free pictures can make them.`)
+          : askd ? h("div", { class: "row" }, h("p", { class: "sm grow" }, bare ? `You asked for previews. ${count(bare, "shot")} still ${bare === 1 ? "has" : "have"} none, and Claude makes them first the next time it runs here. A shot with a preview waits for your answer before its real picture is paid for.` : "Every shot that is not made yet has its preview. A shot waits for your answer before its real picture is paid for."), bare ? startBtn("Make them now", engineAsk(e), e.id, "small hot") : null, btn("Never mind", want(""), "small"))
+          : bare ? h("div", { class: "row" }, h("p", { class: "sm grow" }, `This plan is already approved, so Claude does not make previews by itself. They are free and do not touch your limit. ${count(bare, "shot")} ${bare === 1 ? "is" : "are"} not made yet.`), btn(list.length ? "Make the rest" : "Make preview pictures", want("go"), "small hot")) : null)
+        : off ? h("div", { class: "row" }, h("p", { class: "sm muted grow" }, "Preview pictures are off for this episode."), btn("Turn them on", flip(false), "small"))
         : e.data.previewsNo ? h("p", { class: "sm castwarn" }, `Preview pictures are not free on ${name(e.data.previewsNo)}'s Higgsfield plan, so none were made there. Someone whose plan has free pictures can make them.`)
         : bare ? h("div", { class: "row" }, h("p", { class: "sm grow" }, list.length ? `${count(bare, "shot")} still ${bare === 1 ? "has" : "have"} no preview.` : "None yet. Claude makes them with the free picture model, several at a time. No credits."), startBtn(list.length ? "Make the rest" : "Make preview pictures", engineAsk(e), e.id, "small hot"), btn("Skip them", flip(true), "small")) : null);
   }
@@ -1319,18 +1331,22 @@
     return sect("How an episode got made", null, h("div", { class: "row storybar" }, sel || h("a", { href: "#episode-" + e.id }, title(e)), list.length > 1 && play, h("span", { class: "muted sm" }, "First job at the top.")), box);
   }
   function priceSheet() {
-    const mine = usdOf(S.me.email), pay = h("input", { type: "number", min: "0", step: "0.01", inputmode: "decimal", placeholder: "59", "aria-label": "Dollars a month" }), get = h("input", { type: "number", min: "0", step: "1", inputmode: "numeric", placeholder: "1200", "aria-label": "Credits a month" }), one = h("input", { type: "number", min: "0", step: "0.0001", inputmode: "decimal", value: mine || "", placeholder: "0.049", "aria-label": "Dollars for one credit" });
-    const calc = () => { const a = Number(pay.value), b = Number(get.value); if (a > 0 && b > 0) one.value = String(Math.round((a / b) * 10000) / 10000); };
-    pay.oninput = get.oninput = calc;
-    const d = modal("What does a credit cost you?", h("form", { class: "stack", onsubmit: guard(async (ev) => { ev.preventDefault(); await api("me/price", { usd: Number(one.value) || 0 }); d.close(); await sync(true); toast(Number(one.value) > 0 ? "Saved. Spend shows in dollars now." : "Cleared."); }) },
-      h("p", { class: "muted" }, "Type what you pay for your Higgsfield plan and how many credits it gives you. The Workhouse only uses this to show spend as money."),
-      h("div", { class: "row" }, h("label", { class: "stack grow" }, "I pay, in dollars a month", pay), h("label", { class: "stack grow" }, "For this many credits", get)),
-      h("label", { class: "stack" }, "So one credit costs, in dollars", one), h("button", { class: "btn hot" }, "Save")), { light: true });
+    const me = S.members.find((x) => x.email === S.me.email) || {}, now_ = priceOf(S.me.email);
+    let key = now_.how === "own" ? "own" : now_.key, yearly = !!me.hf_yearly;
+    const one = h("input", { type: "number", min: "0", step: "0.0001", inputmode: "decimal", value: me.credit_usd || "", placeholder: "0.049", "aria-label": "Dollars for one credit" }), own = h("label", { class: "stack" }, "One credit costs me, in dollars", one), out = h("p", { class: "sm" });
+    const paint = () => { own.hidden = key !== "own"; bill.hidden = key === "own"; const P = PLANS[key]; out.textContent = P ? `${P[0]}: $${P[yearly ? 3 : 2]} a month for ${P[1].toLocaleString()} credits, so one credit is ${cent(P[yearly ? 3 : 2] / P[1])}.` : "Use this when your price is not one of the plans."; };
+    const bill = seg("How you pay", [["m", "Monthly"], ["y", "Yearly"]], yearly ? "y" : "m", (v) => { yearly = v === "y"; paint(); });
+    const d = modal("Your Higgsfield plan", h("form", { class: "stack", onsubmit: guard(async (ev) => { ev.preventDefault(); if (key === "own") { if (!(Number(one.value) > 0)) return toast("Type what one credit costs, or pick a plan."); await api("me/price", { usd: Number(one.value) }); } else await api("me/plan", { plan: key, yearly }); d.close(); await sync(true); toast("Saved."); }) },
+      h("p", { class: "muted" }, me.hf_at ? `Your Claude read this from Higgsfield ${ago(me.hf_at)}: ${me.hf_plan || "no plan name"}. Change it here if it is wrong.` : "Your Claude reads this from Higgsfield the next time it works on an episode. You can also pick it here. Until then the Spend page uses Plus as a guess."),
+      seg("Your plan", [...Object.entries(PLANS).map(([k, P]) => [k, P[0]]), ["own", "Other"]], key, (v) => { key = v; paint(); }), bill, own, out,
+      h("p", { class: "sm muted" }, "Dollars are your plan's price divided by its credits, times the credits spent. Higgsfield does not say if you pay monthly or yearly, so that part is yours to pick."),
+      h("button", { class: "btn hot" }, "Save")), { light: true });
+    paint();
   }
   function spendPage() {
     const who = VIEW.get("spendwho", "all"), span = VIEW.get("spendspan", "30"), from = span === "all" ? 0 : S.now - Number(span) * 864e5;
     const all = (S.takes || []).filter((t) => t.status !== "free" && t.credits > 0 && t.created_at >= from && (who === "all" || t.email === who));
-    const sum = (l) => round(l.reduce((n, t) => n + t.credits, 0)), usd = (l) => l.reduce((n, t) => n + t.credits * usdOf(t.email), 0), priced = all.length > 0 && all.every((t) => usdOf(t.email) > 0), some = all.some((t) => usdOf(t.email) > 0);
+    const sum = (l) => round(l.reduce((n, t) => n + t.credits, 0)), usd = (l) => l.reduce((n, t) => n + t.credits * usdOf(t.email), 0), guessed = [...new Set(all.map((t) => t.email))].filter((em) => priceOf(em).how === "guess"), mine = S.members.find((x) => x.email === S.me.email) || {}, myP = priceOf(S.me.email);
     const total = sum(all), bad = all.filter((t) => t.status === "bad"), clips = all.filter((t) => takeKind(t) === "Clips" && t.status === "good"), secs = clips.reduce((n, t) => n + (Number(doc(t.shot_id)?.data.secs) || 0), 0);
     const both = (l) => `${sum(l)} credits${usd(l) > 0 ? `, ${cash(usd(l))}` : ""}`;
     const tile = (big, small, note, cls = "") => h("div", { class: "spendtile " + cls }, h("strong", {}, big), h("span", {}, small), note ? h("span", { class: "sm muted" }, note) : null);
@@ -1345,17 +1361,20 @@
     // Claude's time, from the crew's diary
     const worked = turns().filter((t) => t.done_at && t.created_at >= from && (who === "all" || t.email === who)), mins = (l) => Math.round(l.reduce((n, t) => n + Math.min(30 * 60e3, Math.max(0, t.done_at - t.created_at)), 0) / 60e3);
     const eps = group((t) => t.episode_id), kinds = group(takeKind), people = group((t) => t.email);
-    return [h("div", { class: "row end" }, h("h1", {}, "Spend"), btn(usdOf(S.me.email) ? `Your credit: ${cash(usdOf(S.me.email)).replace(/0+$/, "")}` : "Set what a credit costs", priceSheet, "small")),
-      h("p", { class: "lead narrow" }, "Every paid try is written down before it is made, so this is what the Workhouse really spent in Higgsfield credits."),
+    return [h("div", { class: "row end" }, h("h1", {}, "Spend"), btn(`Your plan: ${planLine(S.me.email)}`, priceSheet, "small")),
+      h("p", { class: "lead narrow" }, "Every paid try is written down before it is made, so this is what the Workhouse really spent, in Higgsfield credits and in dollars. Dollars are each person's plan price divided by its credits."),
+      mine.hf_left !== null && mine.hf_left !== undefined ? h("div", { class: "box narrow stack planleft" }, h("div", { class: "row" }, h("strong", { class: "grow" }, `${Math.round(mine.hf_left).toLocaleString()} credits left in your Higgsfield`), h("span", { class: "sm muted" }, `as of ${ago(mine.hf_at)}`)),
+        myP.credits ? h("span", { class: "sbar", role: "img", "aria-label": `${Math.min(100, Math.round((mine.hf_left / myP.credits) * 100))} percent of a month's credits left` }, h("i", { css: { width: Math.min(100, Math.max(2, (mine.hf_left / myP.credits) * 100)) + "%", background: "var(--sun)" } })) : null,
+        h("span", { class: "sm muted" }, myP.credits ? `Your plan gives ${myP.credits.toLocaleString()} a month. What is left is worth about ${cash(mine.hf_left * myP.usd)}.` : `Worth about ${cash(mine.hf_left * myP.usd)} at your price.`)) : null,
       h("div", { class: "row" }, seg("How far back", [["7", "7 days"], ["30", "30 days"], ["all", "All time"]], span, (v) => VIEW.set("spendspan", v)), seg("Whose", [["all", "Everyone"], ...S.members.map((m) => [m.email, m.email === S.me.email ? "You" : m.name])], who, (v) => VIEW.set("spendwho", v))),
       h("div", { class: "spendtiles" }, tile(String(total), "credits spent", `${all.length} paid ${all.length === 1 ? "try" : "tries"}`),
-        tile(some ? cash(usd(all)) : "$ ?", "in dollars", priced ? "at each person's own credit price" : some ? "only for people who set a credit price" : "Set what a credit costs to see this", some ? "" : "dim"),
+        tile(cash(usd(all)), "in dollars", guessed.length ? `a guess for ${andList(guessed.map(name))}: no plan known yet, so it uses Plus` : "at each person's plan price"),
         tile(total ? Math.round((sum(bad) / total) * 100) + "%" : "0%", "thrown out", bad.length ? `${sum(bad)} credits on ${bad.length} ${bad.length === 1 ? "try" : "tries"} the checker said no to` : "Nothing wasted", bad.length ? "warn" : ""),
         tile(secs ? String(round((total / secs) * 60)) : "0", "credits for a finished minute", secs ? `${Math.floor(secs / 60)}:${String(Math.round(secs % 60)).padStart(2, "0")} of finished clips, everything counted` : "No finished clips in this time")),
       total ? [sect("Day by day", h("span", { class: "sm muted" }, h("i", { class: "key" }), " kept ", h("i", { class: "key bad" }), " thrown out"), chart),
         sect("By episode", null, bars(eps.map(([id, l]) => { const e = doc(id), r = e?.data.run; return [e ? title(e) : "An episode in the trash", l, e ? "#episode-" + id : "", "", r?.cap ? `limit ${r.cap}` : ""]; }), sum(eps[0][1]))),
         sect("By what was made", null, bars(kinds.map(([k, l]) => [k, l, "", KIND_C[k], `${l.length} ${l.length === 1 ? "try" : "tries"}, ${l.filter((t) => t.status === "bad").length} thrown out`]), sum(kinds[0][1]))),
-        people.length > 1 || who === "all" ? sect("By person", null, bars(people.map(([em, l]) => [name(em), l, "", "", usdOf(em) ? `${cash(usdOf(em)).replace(/0+$/, "")} a credit` : "no credit price set"]), sum(people[0][1]))) : null]
+        people.length > 1 || who === "all" ? sect("By person", null, bars(people.map(([em, l]) => [name(em), l, "", "", `${planLine(em)}, so ${cent(usdOf(em))} a credit`]), sum(people[0][1]))) : null]
         : h("p", { class: "muted pad8" }, "Nothing was spent in this time."),
       sect("Claude's time", null, h("div", { class: "box narrow stack" }, h("p", {}, worked.length ? `The helpers worked about ${mins(worked)} ${mins(worked) === 1 ? "minute" : "minutes"} across ${count(worked.length, "job")}.` : "No jobs in this time."),
         worked.length ? h("div", { class: "spendrows" }, CREW.map((r) => [r, worked.filter((t) => t.role === r.k)]).filter(([, l]) => l.length).map(([r, l]) => h("a", { class: "spendrow", href: "#crew-" + r.k }, h("span", { class: "sl" }, r.n), h("span", { class: "sbar", "aria-hidden": "true" }, h("i", { css: { width: Math.max(2, (mins(l) / Math.max(1, mins(worked))) * 100) + "%", background: r.c } })), h("span", { class: "sv" }, `${mins(l)} min, ${count(l.length, "job")}`)))) : null,

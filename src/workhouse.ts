@@ -11,7 +11,7 @@
  */
 
 import { connectPage } from "./connect";
-import { approveRun, askCast, markLook, markPreview, markShots, markStale } from "./engine";
+import { approveRun, askCast, askPreviews, markLook, markPreview, markShots, markStale } from "./engine";
 import { canStart, recentJobs, startRoute } from "./start";
 
 export type WorkEnv = {
@@ -60,7 +60,7 @@ export const LABEL: Record<string, string> = { show: "show", episode: "episode",
 /** Fields whose old wording is kept, so nobody's writing is ever lost. */
 const KEEP = ["script", "pitch", "prompt", "text", "about", "wire"];
 /** Set by the server only. */
-const LOCKED = ["path", "parts", "size", "mime", "thumb", "yes", "no", "maker", "makerAt", "keep", "tweak", "toss", "run", "okFile", "okBy", "okAt", "redoWhy", "redoBy", "redoAt", "newIn", "lookBy", "lookAt", "lookWhy", "lookAskBy", "lookAskAt", "lookPicAt", "castAskBy", "castAskAt", "els", "elsNo", "previewOk", "previewOkAt", "previewWhy", "previewAskBy", "previewsNo", "previewSkip"];
+const LOCKED = ["path", "parts", "size", "mime", "thumb", "yes", "no", "maker", "makerAt", "keep", "tweak", "toss", "run", "okFile", "okBy", "okAt", "redoWhy", "redoBy", "redoAt", "newIn", "lookBy", "lookAt", "lookWhy", "lookAskBy", "lookAskAt", "lookPicAt", "castAskBy", "castAskAt", "els", "elsNo", "previewOk", "previewOkAt", "previewWhy", "previewAskBy", "previewsNo", "previewSkip", "previewsAskBy", "previewsAskAt"];
 /** "I'm making this" lasts two days, so a forgotten one does not block the other person. */
 export const CLAIM_FOR = 2 * 24 * 3600_000;
 const IMPORT_HOSTS = ["d8j0ntlcm91z4.cloudfront.net", "d2ol7oe51mr4n9.cloudfront.net"];
@@ -339,6 +339,7 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
     if (act === "part") return json(await markShots(env, me, d, b));
     if (act === "look") return json(await markLook(env, me, d, b));
     if (act === "cast") return json(await askCast(env, me, d, b));
+    if (act === "previews") return json(await askPreviews(env, me, d, b));
     if (act === "preview") return json(await markPreview(env, me, d, b));
     if (act === "claim") return json(await claim(env, me, d, b.on !== false));
     if (act === "vote") {
@@ -430,6 +431,12 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
     await env.DB.batch([env.DB.prepare("UPDATE work_members SET credit_usd = ?1 WHERE email = ?2").bind(ok ? Math.round(usd * 100000) / 100000 : null, me.email), bump(env)]);
     return json({ ok: true });
   }
+  if (seg[0] === "me" && seg[1] === "plan") {
+    // Which Higgsfield plan this person is on, picked on the Spend page. Picking a plan drops a price typed by hand.
+    const plan = str(b.plan, 24).toLowerCase().replace(/[^a-z0-9 _-]/g, "");
+    await env.DB.batch([env.DB.prepare("UPDATE work_members SET hf_plan = ?1, hf_yearly = ?2, credit_usd = NULL WHERE email = ?3").bind(plan || null, b.yearly ? 1 : 0, me.email), bump(env)]);
+    return json({ ok: true });
+  }
   if (seg[0] === "me" && seg[1] === "view") {
     await env.DB.prepare("UPDATE work_members SET view = ? WHERE email = ?").bind(b.view === "simple" ? "simple" : "full", email).run();
     return json({ ok: true });
@@ -495,7 +502,7 @@ async function state(env: WorkEnv, url: URL, me: Member, admin: boolean): Promis
   const [, revR, memR] = await env.DB.batch([
     env.DB.prepare("UPDATE work_members SET last_seen = ?, last_at = ? WHERE email = ?").bind(now(), at, me.email),
     env.DB.prepare("SELECT n FROM work_rev WHERE id = 1"),
-    env.DB.prepare("SELECT email, name, alerts, last_seen, last_at, focus, credit_usd FROM work_members ORDER BY created_at"),
+    env.DB.prepare("SELECT email, name, alerts, last_seen, last_at, focus, credit_usd, hf_plan, hf_yearly, hf_left, hf_at FROM work_members ORDER BY created_at"),
   ]);
   const rev = (revR.results[0] as { n: number }).n;
   const base = { rev, now: now(), me: { email: me.email, name: me.name, alerts: !!me.alerts, admin, view: me.view || "" }, mail: !!(env.CLIENT_NOTIFY_FROM && env.RESEND_API_KEY), members: memR.results };

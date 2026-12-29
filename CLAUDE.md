@@ -584,8 +584,13 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   framing (the connector's `save_preview`; `not_free` sets `previewsNo` to that person and none are made for them, `failed` sets `previewSkip`). The file carries `previewFor`, the
   shots `preview`. A person answers on the episode (`POST doc/:shotId/preview` {v: yes / no / "", why}; `previewOk`, `previewOkAt`, `previewWhy`, `previewAskBy` are server only):
   yes makes it the start picture of every shot with that framing (so that picture is not paid for), no leaves words that the picture maker's job carries. `data.noPreviews` turns them off.
-  Spend (`#spend`, `spendPage()`): adds up `work_takes` as credits and dollars by day, episode, kind and person, plus the helpers' minutes from `work_turns`. Each person types what
-  a credit costs them (`POST me/price` {usd}, `work_members.credit_usd`, migration 0026). The Workhouse cannot see Claude's tokens and says so.
+  On an approved plan none are made by themselves. A person can ask on the episode (`POST doc/:id/previews` {v: go / ""}; `previewsAskBy`, `previewsAskAt` are server only): then
+  `next_step` hands out previews for the shots with no picture or clip first, and a shot whose preview nobody answered yet is not handed out for anything paid (`waitsLook()`).
+  Spend (`#spend`, `spendPage()`): adds up `work_takes` as credits and dollars by day, episode, kind and person, plus the helpers' minutes from `work_turns`. Dollars need no typing: a credit costs
+  the person's Higgsfield plan price divided by its credits (`PLANS` on the page, list prices; `priceOf()`: a typed price in `credit_usd` wins, then the plan, then Plus as a
+  marked guess). The plan and the credits left come from the person's Claude, which passes `higgsfield_plan` / `higgsfield_credits` on `next_step` (`notePlan()`,
+  `work_members.hf_plan`, `hf_left`, `hf_at`, migration 0027), or from a tap on the Spend page (`POST me/plan` {plan, yearly}, `hf_yearly`; `POST me/price` {usd} for another price).
+  The Workhouse cannot see Claude's tokens and says so.
   The crew page is the floor: a head with who is working now, one station for each helper (several at once show "x3"), what is happening now, fresh work, and the diary. Crew is in the menu.
   The checker's bar (`BAR`): bad only for what a viewer would notice; small background things are notes, passed on through `finish_take` `why` on a good try.
 - Start here (`src/start.ts`, migration 0024): a button runs the person's own Claude in the background. Each person saves one task in their Claude account

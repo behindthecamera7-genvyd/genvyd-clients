@@ -12,7 +12,7 @@
 import {
   type WorkEnv, type Doc, CLAIM_FOR, type Data, type Member, Fail, ID, KINDS, LABEL, TYPES, KIT_DIR,
   bulk, bump, claim, cleanData, importFile, extOf, getDoc, insert, link, log, media, nasHeaders, nasUrl, newId, now, readText, save, str, titleOf, view, picksOf, pickIdea } from "./workhouse";
-import { elNo, elOf, endTurn, finishTake, isChar, nextStep, savePreview, startTake } from "./engine";
+import { elNo, elOf, endTurn, finishTake, isChar, nextStep, notePlan, savePreview, startTake } from "./engine";
 import { nextRequest, report } from "./start";
 
 const HOUR = 3600_000;
@@ -368,8 +368,11 @@ const TOOLS: Record<string, Tool> = {
     run: (env, me, a) => report(env, me, a),
   },
   next_step: {
-    title: "What to do next on an episode", description: "The one next job that takes an episode closer to finished: script, storyboard, wireframe, a start picture, a clip, or the cut. Or who it is waiting for. It also names the agent for the job: give each job to a fresh agent with that brief. Do what it says, then call it again.", props: { episode_id: S("Episode id from overview") }, need: ["episode_id"],
-    run: (env, me, a) => nextStep(env, me, str(a.episode_id, 48), (f) => linkFor(env, f.id)),
+    title: "What to do next on an episode", description: "The one next job that takes an episode closer to finished: script, storyboard, wireframe, a start picture, a clip, or the cut. Or who it is waiting for. It also names the agent for the job: give each job to a fresh agent with that brief. Do what it says, then call it again. The first time you call it in a run, read the person's Higgsfield balance (that is free) and pass higgsfield_plan and higgsfield_credits, so the Workhouse can show what was spent in dollars.", props: { episode_id: S("Episode id from overview"), higgsfield_plan: S("The plan name the person's Higgsfield balance shows, such as plus. Never a guess."), higgsfield_credits: { type: "number", description: "The credits left that the person's Higgsfield balance shows" } }, need: ["episode_id"],
+    async run(env, me, a) {
+      try { await notePlan(env, me, a.higgsfield_plan, a.higgsfield_credits); } catch { /* only for the Spend page, never stops a job */ }
+      return nextStep(env, me, str(a.episode_id, 48), (f) => linkFor(env, f.id));
+    },
   },
   start_episode: {
     title: "Turn a picked concept into an episode", description: "Makes the episode for a concept from get_ideas, with its plot, lesson and jokes as the pitch. Then use next_step. If not everyone kept it, ask the person and pass anyway: true.", write: true, need: ["idea_id"], props: { idea_id: S("Concept id from get_ideas"), minutes: { type: "number", description: "How long the person wants it, in minutes of story. Ask them if they have not said." }, anyway: { type: "boolean", description: "The person asked for this one even though not everyone kept it" } },
