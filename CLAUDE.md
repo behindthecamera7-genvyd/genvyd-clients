@@ -596,6 +596,9 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   The offer is also on the storyboard page (`previewCall()`), and the button is one tap (`previewBtn()`). Higgsfield gives its free pictures in the Claude chat app and not to
   a background helper (Claude Code), so the button always opens a Claude chat with `previewAsk()` typed in, never the Start task. On the way it asks where a plan was
   approved (`v: go`), or clears an earlier `previewsNo` (`v: again`), so one failed try from a helper never blocks the chat.
+  Redo with changes: "Redo all with changes" on the storyboard and the episode (`redoSheet()`) posts `POST doc/:id/previews` {v: redo, note, keepOk} (`redoPreviews()`): the note is kept as
+  `previewNote` (server only) and goes into every preview job and every paid start picture job from then on, the shots lose their `preview` (a note left on one picture moves to
+  `previewFix` and rides along), and the old files keep existing with `previewWas` in place of `previewFor`. `only: <shot id>` redoes one framing from its own note ("Redo it now, free").
   On an approved plan none are made by themselves. A person can ask on the episode (`POST doc/:id/previews` {v: go / ""}; `previewsAskBy`, `previewsAskAt` are server only): then
   `next_step` hands out previews for the shots with no picture or clip first, and a shot whose preview nobody answered yet is not handed out for anything paid (`waitsLook()`).
   Spend (`#spend`, `spendPage()`): adds up `work_takes` as credits and dollars by day, episode, kind and person, plus the helpers' minutes from `work_turns`. Dollars need no typing: a credit costs

@@ -1208,13 +1208,30 @@
     return h("a", { class: "btn " + cls, target: "_blank", rel: "noopener", href: "https://claude.ai/new?q=" + encodeURIComponent(previewAsk(e)), onclick: () => { ask().catch(() => {}); } }, label);
   }
   const CHATONLY = "It opens a Claude chat, because Higgsfield only gives its free pictures there, not to the helper that runs in the background.";
+  /** Redo the free previews with changes: one note that goes into every picture, then a Claude chat remakes them. */
+  function redoSheet(e) {
+    const l = shots(e.id), withPrev = l.filter((s) => doc(s.data.preview)), n = new Set(withPrev.map((s) => s.data.preview)).size, okN = new Set(withPrev.filter((s) => s.data.previewOk).map((s) => s.data.preview)).size;
+    let keep = false;
+    const note = h("textarea", { rows: 4, maxlength: 1000, placeholder: "Such as: softer morning light, Hiccups is half as tall as Milo, keep the castle in the background", "aria-label": "What should change in every picture" }); note.value = e.data.previewNote || "";
+    const go = h("a", { class: "btn hot", target: "_blank", rel: "noopener", href: "https://claude.ai/new?q=" + encodeURIComponent(previewAsk(e)), onclick: (ev) => { const text = note.value.trim(); if (!text) { ev.preventDefault(); note.focus(); return toast("Say what should change first."); }
+      api(`doc/${e.id}/previews`, { v: "redo", note: text, keepOk: keep }).then(() => sync(true)).catch((x) => toast(x.message || "That did not save.")); d.close(); } }, "Redo them with Claude, free");
+    const d = modal("Redo the preview pictures with changes", h("div", { class: "stack" },
+      h("p", { class: "muted" }, `Write what should change. It goes into every picture of this episode from now on, the real start pictures too. Then Claude makes ${n === 1 ? "the preview" : `the ${n} previews`} again in a chat, for free. The old pictures stay in the episode's files.`),
+      h("label", { class: "stack" }, "What should change in every picture?", note),
+      okN ? seg("Which ones", [["all", `All ${n}`], ["rest", `Keep the ${okN} I said look right`]], "all", (v) => { keep = v === "rest"; }) : null,
+      h("p", { class: "sm muted" }, `A note you left on one picture with Needs changes is used for that picture as well. ${CHATONLY}`),
+      h("div", { class: "row" }, go, btn("Cancel", () => d.close()))), { light: true });
+  }
+  /** One preview again, with the note left on it. */
+  const redoOne = (e, s) => h("a", { class: "btn small", target: "_blank", rel: "noopener", href: "https://claude.ai/new?q=" + encodeURIComponent(previewAsk(e)), onclick: () => { api(`doc/${e.id}/previews`, { v: "redo", only: s.id }).then(() => sync(true)).catch((x) => toast(x.message || "That did not save.")); } }, "Redo it now, free");
   /** The same offer on the storyboard, where people look for it. */
   function previewCall(e, list) {
     if (!e.data.wire || !list.length) return null;
     const bare = list.filter((s) => !doc(s.data.file) && !doc(s.data.preview)).length, wait = new Set(list.filter((s) => !doc(s.data.file) && doc(s.data.preview) && !s.data.previewOk && !s.data.previewWhy).map((s) => s.data.preview)).size;
-    if (!bare && !wait) return null;
+    const made = new Set(list.filter((s) => doc(s.data.preview)).map((s) => s.data.preview)).size;
+    if (!bare && !wait && !made) return null;
     return h("div", { class: "prevcall" }, h("p", { class: "sm grow" }, bare ? [h("strong", {}, `${count(bare, "shot")} ${bare === 1 ? "has" : "have"} no picture yet. `), `Preview pictures are free: Claude makes one for each framing with the free picture model, so you can see the storyboard before anything is paid for. ${e.data.previewsNo ? `The last try from ${name(e.data.previewsNo)}'s background helper could not get them free. ` : ""}${CHATONLY}`] : null,
-      wait ? h("span", {}, `${bare ? " " : ""}${count(wait, "preview")} to look at. `, h("a", { href: "#episode-" + e.id }, "Say Looks right or Needs changes on the episode page.")) : null), bare ? previewBtn(e, wait || list.some((s) => doc(s.data.preview)) ? "Make the rest, free" : "Make preview pictures, free", "hot") : null);
+      wait ? h("span", {}, `${bare ? " " : ""}${count(wait, "preview")} to look at. `, h("a", { href: "#episode-" + e.id }, "Say Looks right or Needs changes on the episode page.")) : null, !bare && !wait ? `${count(made, "preview picture")} on this storyboard.` : null, e.data.previewNote ? h("span", { class: "muted" }, ` Your note for every picture: ${e.data.previewNote}`) : null), made ? btn("Redo all with changes", () => redoSheet(e), "small") : null, bare ? previewBtn(e, wait || list.some((s) => doc(s.data.preview)) ? "Make the rest, free" : "Make preview pictures, free", "hot") : null);
   }
   function previewBox(e) {
     const l = shots(e.id); if (!l.length || !e.data.wire) return null;
@@ -1229,10 +1246,11 @@
       return h("div", { class: "prev" + (ok ? " ok" : ask ? " ask" : "") }, h("button", { type: "button", class: "prevpic", "aria-label": "Open the picture", onclick: () => openFile(g.f.id) }, still(g.f) || icon("file")),
         h("div", { class: "stack" }, h("strong", {}, g.nums.length > 1 ? `Shots ${andList(g.nums.map(String))}` : `Shot ${g.nums[0]}`), h("span", { class: "sm muted what" }, s.data.what || ""),
           ok ? h("span", { class: "sm hfline on" }, `${name(s.data.previewOk)} says it looks right.${used ? " It is the start picture, so that one is not paid for." : ""}`) : ask ? h("span", { class: "sm" }, `${name(s.data.previewAskBy)} asked: ${ask}`) : null,
-          h("div", { class: "row" }, !ok && btn("Looks right", say("yes"), "small hot"), !ask && btn("Needs changes", () => askPreview(s), "small"), (ok || ask) && btn("Undo", say(""), "small")))); };
+          h("div", { class: "row" }, !ok && btn("Looks right", say("yes"), "small hot"), !ask && btn("Needs changes", () => askPreview(s), "small"), ask ? redoOne(e, s) : null, (ok || ask) && btn("Undo", say(""), "small")))); };
     const notFree = () => h("div", { class: "row" }, h("p", { class: "sm grow" }, `The last try, from ${name(e.data.previewsNo)}'s background helper, could not get them free, so none were made. ${CHATONLY}`), previewBtn(e, list.length ? "Make the rest" : "Make preview pictures"));
     const okN = list.filter((g) => g.shots[0].data.previewOk).length;
-    return h("section", { class: "stack prevsec" }, h("div", { class: "row end" }, h("h2", {}, "Preview pictures"), h("span", { class: "muted sm" }, list.length ? `${okN} of ${list.length} look right` : "Free")),
+    return h("section", { class: "stack prevsec" }, h("div", { class: "row end" }, h("h2", {}, "Preview pictures"), h("div", { class: "row" }, h("span", { class: "muted sm" }, list.length ? `${okN} of ${list.length} look right` : "Free"), list.length ? btn("Redo all with changes", () => redoSheet(e), "small") : null)),
+      e.data.previewNote ? h("p", { class: "sm prevnote" }, h("strong", {}, "For every picture: "), e.data.previewNote, " ", h("span", { class: "muted" }, `(${name(e.data.previewNoteBy)})`)) : null,
       h("p", { class: "sm muted narrow" }, run ? "A free picture of each framing that is not made yet, so you can see a shot before its real picture is paid for. Looks right makes it the start picture, and that picture is not paid for. Needs changes leaves a note for the picture maker." : "A free picture of each framing, so you can see the episode before you approve it. Looks right makes it the start picture, and that picture is not paid for. Needs changes leaves a note for the picture maker."),
       list.length ? h("div", { class: "prevgrid" }, list.map(card)) : null,
       run ? (e.data.previewsNo && bare ? notFree()
