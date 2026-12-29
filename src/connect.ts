@@ -504,6 +504,16 @@ const TOOLS: Record<string, Tool> = {
       const e = await need(env, a.episode_id, "episode"), wire = String(a.script).replace(/\r/g, "").trim();
       if (wire.length > 120_000) throw new Fail(413, "That is too long. One part of an episode at a time.");
       if (!/^\s*#\s*\S/m.test(wire)) throw new Fail(400, "There are no scenes in that. A scene starts with a line like: # The park | fun | Everyone waits | fun");
+      // The player stops the whole cartoon at a sound it does not know, and an agent cannot watch it play, so that is checked here, against the guide's own list.
+      const guide = await readText(env, `${KIT_DIR}/guide.md`).catch(() => null), sounds = (/^Sounds:\s*(.+)$/m.exec(guide || "")?.[1] || "").trim().split(/\s+/).filter((x) => /^[a-z0-9]+$/.test(x));
+      if (sounds.length > 5) {
+        let scene = "";
+        for (const line of wire.split("\n")) {
+          const s = /^#\s*([^|]+)/.exec(line), m = /^\*\s*([A-Za-z0-9_-]+)\s*$/.exec(line.trim());
+          if (s) scene = s[1].trim();
+          if (m && !sounds.includes(m[1])) throw new Fail(400, `Scene "${scene}": there is no sound called ${m[1]}, and one wrong sound stops the whole cartoon. Nothing was saved. Use one of: ${sounds.join(", ")}`);
+        }
+      }
       await save(env, me.email, await getDoc(env, e.id), { set: { wire } });
       await env.DB.batch([wrote(env, me, e.id, `${e.data.wire ? "changed" : "made"} the wireframe of "${titleOf(e.data)}"`), bump(env)]);
       await endTurn(env, me, e.id, "wire", { what: `${e.data.wire ? "Changed" : "Made"} the rough cartoon`, by: a.done_by });

@@ -1490,7 +1490,9 @@
     kit0 ||= Promise.all([wireFile("frame.html"), wireFile("kit.js")]).then(([f, k]) => `${f}<script>${k.replace(/<\/script/gi, "<\\/script")}<\/script>`).catch((x) => { kit0 = null; throw x; });
     const page = await kit0; if (!w.frame.srcdoc) w.frame.srcdoc = page;
   }
-  addEventListener("message", (m) => { for (const w of wires.values()) if (m.source === w.frame.contentWindow && m.data?.wire) { if ("play" in m.data) { w.play = m.data.play; if (!w.play && stale && !typing()) draw(); } else if (m.data.ready) { w.play = false; w.ready = true; w.sent = null; w.send(w.want); } else w.msg.textContent = m.data.bad ? "Something in the text needs fixing. " + m.data.bad : ""; } });
+  addEventListener("message", (m) => { for (const [id, w] of wires) if (m.source === w.frame.contentWindow && m.data?.wire) { if ("play" in m.data) { w.play = m.data.play; if (!w.play && stale && !typing()) draw(); } else if (m.data.ready) { w.play = false; w.ready = true; w.sent = null; w.send(w.want); } else if (!m.data.bad) w.msg.textContent = "";
+      // It cannot play until the text is right, so offer the way to get it fixed.
+      else w.msg.replaceChildren("Something in the text needs fixing. " + m.data.bad + " ", startBtn("Have Claude fix it", `The rough cartoon of the episode with id ${id} does not play. The player says: ${String(m.data.bad).slice(0, 400)} Read wireframe_guide, get the text with get_episode, fix that and any other word the guide does not list, change nothing else, and save it with save_wireframe.`, id, "small")); } });
   const watching = new Map(); // which version is showing, by its newest version
   /** A finished video with a switch for its versions. */
   function playerFor(f) {
