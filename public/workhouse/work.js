@@ -1200,21 +1200,20 @@
       t, h("p", { class: "sm muted" }, "Nothing is made again now. Your note goes to the picture maker, who makes the real start picture after you approve the plan."), h("button", { class: "btn hot" }, "Save the note")), { light: true });
     t.focus();
   }
-  const previewAsk = (e) => `Make the free preview pictures for my episode "${title(e)}" (id ${e.id}). Call next_step and do the preview picture jobs it hands out, several at a time, until it stops handing them out. They cost nothing. Make nothing that costs credits.`;
-  /** One tap: asks for previews where a plan was already approved, then starts this person's Claude on them. */
+  const previewAsk = (e) => `Use my Workhouse connector and my Higgsfield connector. Make the free preview pictures for my episode "${title(e)}" (id ${e.id}). Call next_step and do the preview picture jobs it hands out, then call it again, until it stops handing them out. Do them yourself if you cannot start agents, several at a time when you can. Pay with the free allowance (use_unlim true) and get the price first: each one has to cost 0 credits. Make nothing that costs credits, and stop if a price is not 0.`;
+  /** One tap. Higgsfield gives its free pictures in the Claude chat app and not to a background helper, so this always opens a chat, never the Start task.
+   *  On the way it asks for previews where a plan was approved, and clears an earlier "not free" so the chat gets its try. */
   function previewBtn(e, label, cls = "small hot") {
-    const need = !!e.data.run && !e.data.previewsAskAt, ask = async () => { if (need) await api(`doc/${e.id}/previews`, { v: "go" }); else if (e.data.noPreviews) await api("doc/" + e.id, { set: { noPreviews: false } }); };
-    if (!S.start) return need || e.data.noPreviews ? btn(label, guard(async () => { await ask(); await sync(true); toast("Claude makes them first the next time it runs on this episode."); }), cls) : startBtn(label, previewAsk(e), e.id, cls);
-    if (openJob()) return h("p", { class: "sm muted" }, "Your Claude is busy with the last thing. It can start this when that is done.");
-    return btn(label, guard(async () => { await ask(); await flush(); await startHere("Use my Workhouse connector. " + previewAsk(e), e.id); }), cls);
+    const ask = async () => { if (e.data.run && !e.data.previewsAskAt) await api(`doc/${e.id}/previews`, { v: "go" }); else if (e.data.previewsNo || e.data.noPreviews) await api(`doc/${e.id}/previews`, { v: "again" }); await sync(true); };
+    return h("a", { class: "btn " + cls, target: "_blank", rel: "noopener", href: "https://claude.ai/new?q=" + encodeURIComponent(previewAsk(e)), onclick: () => { ask().catch(() => {}); } }, label);
   }
+  const CHATONLY = "It opens a Claude chat, because Higgsfield only gives its free pictures there, not to the helper that runs in the background.";
   /** The same offer on the storyboard, where people look for it. */
   function previewCall(e, list) {
     if (!e.data.wire || !list.length) return null;
     const bare = list.filter((s) => !doc(s.data.file) && !doc(s.data.preview)).length, wait = new Set(list.filter((s) => !doc(s.data.file) && doc(s.data.preview) && !s.data.previewOk && !s.data.previewWhy).map((s) => s.data.preview)).size;
     if (!bare && !wait) return null;
-    if (e.data.previewsNo === S.me.email && bare) return h("div", { class: "prevcall" }, h("p", { class: "sm grow" }, "Preview pictures are not free on your Higgsfield plan, so Claude makes none for you. Someone whose plan has free pictures can make them."));
-    return h("div", { class: "prevcall" }, h("p", { class: "sm grow" }, bare ? [h("strong", {}, `${count(bare, "shot")} ${bare === 1 ? "has" : "have"} no picture yet. `), "Preview pictures are free: Claude makes one for each framing with the free picture model, several at a time, so you can see the storyboard before anything is paid for."] : null,
+    return h("div", { class: "prevcall" }, h("p", { class: "sm grow" }, bare ? [h("strong", {}, `${count(bare, "shot")} ${bare === 1 ? "has" : "have"} no picture yet. `), `Preview pictures are free: Claude makes one for each framing with the free picture model, so you can see the storyboard before anything is paid for. ${e.data.previewsNo ? `The last try from ${name(e.data.previewsNo)}'s background helper could not get them free. ` : ""}${CHATONLY}`] : null,
       wait ? h("span", {}, `${bare ? " " : ""}${count(wait, "preview")} to look at. `, h("a", { href: "#episode-" + e.id }, "Say Looks right or Needs changes on the episode page.")) : null), bare ? previewBtn(e, wait || list.some((s) => doc(s.data.preview)) ? "Make the rest, free" : "Make preview pictures, free", "hot") : null);
   }
   function previewBox(e) {
@@ -1231,15 +1230,16 @@
         h("div", { class: "stack" }, h("strong", {}, g.nums.length > 1 ? `Shots ${andList(g.nums.map(String))}` : `Shot ${g.nums[0]}`), h("span", { class: "sm muted what" }, s.data.what || ""),
           ok ? h("span", { class: "sm hfline on" }, `${name(s.data.previewOk)} says it looks right.${used ? " It is the start picture, so that one is not paid for." : ""}`) : ask ? h("span", { class: "sm" }, `${name(s.data.previewAskBy)} asked: ${ask}`) : null,
           h("div", { class: "row" }, !ok && btn("Looks right", say("yes"), "small hot"), !ask && btn("Needs changes", () => askPreview(s), "small"), (ok || ask) && btn("Undo", say(""), "small")))); };
+    const notFree = () => h("div", { class: "row" }, h("p", { class: "sm grow" }, `The last try, from ${name(e.data.previewsNo)}'s background helper, could not get them free, so none were made. ${CHATONLY}`), previewBtn(e, list.length ? "Make the rest" : "Make preview pictures"));
     const okN = list.filter((g) => g.shots[0].data.previewOk).length;
     return h("section", { class: "stack prevsec" }, h("div", { class: "row end" }, h("h2", {}, "Preview pictures"), h("span", { class: "muted sm" }, list.length ? `${okN} of ${list.length} look right` : "Free")),
       h("p", { class: "sm muted narrow" }, run ? "A free picture of each framing that is not made yet, so you can see a shot before its real picture is paid for. Looks right makes it the start picture, and that picture is not paid for. Needs changes leaves a note for the picture maker." : "A free picture of each framing, so you can see the episode before you approve it. Looks right makes it the start picture, and that picture is not paid for. Needs changes leaves a note for the picture maker."),
       list.length ? h("div", { class: "prevgrid" }, list.map(card)) : null,
-      run ? (e.data.previewsNo ? h("p", { class: "sm castwarn" }, `Preview pictures are not free on ${name(e.data.previewsNo)}'s Higgsfield plan, so none were made there. Someone whose plan has free pictures can make them.`)
+      run ? (e.data.previewsNo && bare ? notFree()
           : askd ? h("div", { class: "row" }, h("p", { class: "sm grow" }, bare ? `You asked for previews. ${count(bare, "shot")} still ${bare === 1 ? "has" : "have"} none, and Claude makes them first the next time it runs here. A shot with a preview waits for your answer before its real picture is paid for.` : "Every shot that is not made yet has its preview. A shot waits for your answer before its real picture is paid for."), bare ? previewBtn(e, "Make them now") : null, btn("Never mind", want(""), "small"))
           : bare ? h("div", { class: "row" }, h("p", { class: "sm grow" }, `${e.data.run.on ? "This plan is already approved, so Claude does not make previews by itself. " : ""}They are free and do not touch your limit. ${count(bare, "shot")} ${bare === 1 ? "is" : "are"} not made yet.`), previewBtn(e, list.length ? "Make the rest" : "Make preview pictures")) : null)
         : off ? h("div", { class: "row" }, h("p", { class: "sm muted grow" }, "Preview pictures are off for this episode."), btn("Turn them on", flip(false), "small"))
-        : e.data.previewsNo ? h("p", { class: "sm castwarn" }, `Preview pictures are not free on ${name(e.data.previewsNo)}'s Higgsfield plan, so none were made there. Someone whose plan has free pictures can make them.`)
+        : e.data.previewsNo && bare ? notFree()
         : bare ? h("div", { class: "row" }, h("p", { class: "sm grow" }, list.length ? `${count(bare, "shot")} still ${bare === 1 ? "has" : "have"} no preview.` : "None yet. Claude makes them with the free picture model, several at a time. No credits."), previewBtn(e, list.length ? "Make the rest" : "Make preview pictures"), btn("Skip them", flip(true), "small")) : null);
   }
   function sectionsBox(e) {
