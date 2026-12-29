@@ -593,6 +593,7 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   framing (the connector's `save_preview`; `not_free` sets `previewsNo` to that person and none are made for them, `failed` sets `previewSkip`). The file carries `previewFor`, the
   shots `preview`. A person answers on the episode (`POST doc/:shotId/preview` {v: yes / no / "", why}; `previewOk`, `previewOkAt`, `previewWhy`, `previewAskBy` are server only):
   yes makes it the start picture of every shot with that framing (so that picture is not paid for), no leaves words that the picture maker's job carries. `data.noPreviews` turns them off.
+  The offer is also on the storyboard page (`previewCall()`), and the button is one tap (`previewBtn()`): it asks where a plan was approved, then starts the person's Claude with `previewAsk()`.
   On an approved plan none are made by themselves. A person can ask on the episode (`POST doc/:id/previews` {v: go / ""}; `previewsAskBy`, `previewsAskAt` are server only): then
   `next_step` hands out previews for the shots with no picture or clip first, and a shot whose preview nobody answered yet is not handed out for anything paid (`waitsLook()`).
   Spend (`#spend`, `spendPage()`): adds up `work_takes` as credits and dollars by day, episode, kind and person, plus the helpers' minutes from `work_turns`. Dollars need no typing: a credit costs

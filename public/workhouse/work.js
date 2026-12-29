@@ -1200,6 +1200,23 @@
       t, h("p", { class: "sm muted" }, "Nothing is made again now. Your note goes to the picture maker, who makes the real start picture after you approve the plan."), h("button", { class: "btn hot" }, "Save the note")), { light: true });
     t.focus();
   }
+  const previewAsk = (e) => `Make the free preview pictures for my episode "${title(e)}" (id ${e.id}). Call next_step and do the preview picture jobs it hands out, several at a time, until it stops handing them out. They cost nothing. Make nothing that costs credits.`;
+  /** One tap: asks for previews where a plan was already approved, then starts this person's Claude on them. */
+  function previewBtn(e, label, cls = "small hot") {
+    const need = !!e.data.run && !e.data.previewsAskAt, ask = async () => { if (need) await api(`doc/${e.id}/previews`, { v: "go" }); else if (e.data.noPreviews) await api("doc/" + e.id, { set: { noPreviews: false } }); };
+    if (!S.start) return need || e.data.noPreviews ? btn(label, guard(async () => { await ask(); await sync(true); toast("Claude makes them first the next time it runs on this episode."); }), cls) : startBtn(label, previewAsk(e), e.id, cls);
+    if (openJob()) return h("p", { class: "sm muted" }, "Your Claude is busy with the last thing. It can start this when that is done.");
+    return btn(label, guard(async () => { await ask(); await flush(); await startHere("Use my Workhouse connector. " + previewAsk(e), e.id); }), cls);
+  }
+  /** The same offer on the storyboard, where people look for it. */
+  function previewCall(e, list) {
+    if (!e.data.wire || !list.length) return null;
+    const bare = list.filter((s) => !doc(s.data.file) && !doc(s.data.preview)).length, wait = new Set(list.filter((s) => !doc(s.data.file) && doc(s.data.preview) && !s.data.previewOk && !s.data.previewWhy).map((s) => s.data.preview)).size;
+    if (!bare && !wait) return null;
+    if (e.data.previewsNo === S.me.email && bare) return h("div", { class: "prevcall" }, h("p", { class: "sm grow" }, "Preview pictures are not free on your Higgsfield plan, so Claude makes none for you. Someone whose plan has free pictures can make them."));
+    return h("div", { class: "prevcall" }, h("p", { class: "sm grow" }, bare ? [h("strong", {}, `${count(bare, "shot")} ${bare === 1 ? "has" : "have"} no picture yet. `), "Preview pictures are free: Claude makes one for each framing with the free picture model, several at a time, so you can see the storyboard before anything is paid for."] : null,
+      wait ? h("span", {}, `${bare ? " " : ""}${count(wait, "preview")} to look at. `, h("a", { href: "#episode-" + e.id }, "Say Looks right or Needs changes on the episode page.")) : null), bare ? previewBtn(e, wait || list.some((s) => doc(s.data.preview)) ? "Make the rest, free" : "Make preview pictures, free", "hot") : null);
+  }
   function previewBox(e) {
     const l = shots(e.id); if (!l.length || !e.data.wire) return null;
     const groups = new Map();
@@ -1219,11 +1236,11 @@
       h("p", { class: "sm muted narrow" }, run ? "A free picture of each framing that is not made yet, so you can see a shot before its real picture is paid for. Looks right makes it the start picture, and that picture is not paid for. Needs changes leaves a note for the picture maker." : "A free picture of each framing, so you can see the episode before you approve it. Looks right makes it the start picture, and that picture is not paid for. Needs changes leaves a note for the picture maker."),
       list.length ? h("div", { class: "prevgrid" }, list.map(card)) : null,
       run ? (e.data.previewsNo ? h("p", { class: "sm castwarn" }, `Preview pictures are not free on ${name(e.data.previewsNo)}'s Higgsfield plan, so none were made there. Someone whose plan has free pictures can make them.`)
-          : askd ? h("div", { class: "row" }, h("p", { class: "sm grow" }, bare ? `You asked for previews. ${count(bare, "shot")} still ${bare === 1 ? "has" : "have"} none, and Claude makes them first the next time it runs here. A shot with a preview waits for your answer before its real picture is paid for.` : "Every shot that is not made yet has its preview. A shot waits for your answer before its real picture is paid for."), bare ? startBtn("Make them now", engineAsk(e), e.id, "small hot") : null, btn("Never mind", want(""), "small"))
-          : bare ? h("div", { class: "row" }, h("p", { class: "sm grow" }, `This plan is already approved, so Claude does not make previews by itself. They are free and do not touch your limit. ${count(bare, "shot")} ${bare === 1 ? "is" : "are"} not made yet.`), btn(list.length ? "Make the rest" : "Make preview pictures", want("go"), "small hot")) : null)
+          : askd ? h("div", { class: "row" }, h("p", { class: "sm grow" }, bare ? `You asked for previews. ${count(bare, "shot")} still ${bare === 1 ? "has" : "have"} none, and Claude makes them first the next time it runs here. A shot with a preview waits for your answer before its real picture is paid for.` : "Every shot that is not made yet has its preview. A shot waits for your answer before its real picture is paid for."), bare ? previewBtn(e, "Make them now") : null, btn("Never mind", want(""), "small"))
+          : bare ? h("div", { class: "row" }, h("p", { class: "sm grow" }, `${e.data.run.on ? "This plan is already approved, so Claude does not make previews by itself. " : ""}They are free and do not touch your limit. ${count(bare, "shot")} ${bare === 1 ? "is" : "are"} not made yet.`), previewBtn(e, list.length ? "Make the rest" : "Make preview pictures")) : null)
         : off ? h("div", { class: "row" }, h("p", { class: "sm muted grow" }, "Preview pictures are off for this episode."), btn("Turn them on", flip(false), "small"))
         : e.data.previewsNo ? h("p", { class: "sm castwarn" }, `Preview pictures are not free on ${name(e.data.previewsNo)}'s Higgsfield plan, so none were made there. Someone whose plan has free pictures can make them.`)
-        : bare ? h("div", { class: "row" }, h("p", { class: "sm grow" }, list.length ? `${count(bare, "shot")} still ${bare === 1 ? "has" : "have"} no preview.` : "None yet. Claude makes them with the free picture model, several at a time. No credits."), startBtn(list.length ? "Make the rest" : "Make preview pictures", engineAsk(e), e.id, "small hot"), btn("Skip them", flip(true), "small")) : null);
+        : bare ? h("div", { class: "row" }, h("p", { class: "sm grow" }, list.length ? `${count(bare, "shot")} still ${bare === 1 ? "has" : "have"} no preview.` : "None yet. Claude makes them with the free picture model, several at a time. No credits."), previewBtn(e, list.length ? "Make the rest" : "Make preview pictures"), btn("Skip them", flip(true), "small")) : null);
   }
   function sectionsBox(e) {
     const secs = sectionsOf(e), l = shots(e.id); if (!secs.length || !l.some((s) => isClip(s) || hasPic(s))) return null;
@@ -1831,6 +1848,7 @@
     const root = h("div", { class: "stack gap boardroot" },
       h("div", { class: "stack" }, h("div", { class: "row end" }, h("div", { class: "row" }, btn([icon("play"), "Play it through"], () => playThrough(e), "hot", { disabled: !list.length }), back, !isWide() && btn([icon("file"), "Pictures"], () => VIEW.set("shelf", shelf ? "" : "on"), shelf ? "on" : "", { "aria-pressed": String(shelf) })),
         h("div", { class: "row" }, seg("Shape", [["wide", "Wide"], ["tall", "Tall"]], tall ? "tall" : "wide", (v) => setField(e, "shape", v)), isWide() && seg("Size", [["small", "Small"], ["big", "Big"]], big ? "big" : "small", (v) => VIEW.set("board", v)), ibtn("more", "Storyboard options", (ev) => menu(ev, [["copy", "Copy all prompts", copy(() => list.map((s, i) => `Shot ${i + 1}\n${s.data.prompt || "(no prompt yet)"}`).join("\n\n"))], ["plus", "Add an empty shot", newShot]])))),
+        previewCall(e, list),
         list.length ? h("div", { class: "strip", "aria-label": "Timing" }, list.map((s, i) => h("button", { type: "button", css: { "flex-grow": Math.max(1, Number(s.data.secs) || 0) }, "aria-label": `Shot ${i + 1}, ${s.data.secs || 0} seconds`, title: `Shot ${i + 1}, ${s.data.secs || 0}s`, onclick: () => { const c = root.querySelector(`[data-shot="${s.id}"]`); c?.scrollIntoView({ block: "center" }); c?.classList.add("found2"); setTimeout(() => c?.classList.remove("found2"), 1200); } }, still(doc(s.data.file)), h("b", {}, String(i + 1))))) : null,
         h("p", { class: "muted sm" }, `${count(list.length, "shot")}, ${clock(secs)} long${bare ? `, ${bare} still ${bare === 1 ? "needs" : "need"} a picture` : ""}. ${matchMedia("(hover:hover)").matches ? "Drag frames to rearrange them." : "Hold a frame, then drag it to rearrange."}`)),
       h("div", { class: `frames${tall ? " tallf" : ""}${big && isWide() ? " bigf" : ""}` }, list.map((s, i) => frame(s, i, ids)), h("button", { type: "button", class: "frame new", onclick: newShot }, h("span", { class: "pic" }, icon("plus")), h("span", { class: "what" }, "Add a shot"))),
