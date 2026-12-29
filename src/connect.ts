@@ -308,8 +308,8 @@ const TOOLS: Record<string, Tool> = {
   get_character: {
     title: "Read a character", description: "Who a character is, how they sound, the prompt for their look, and their picture.", props: { character_id: S("Character id from overview") }, need: ["character_id"],
     async run(env, _me, a) {
-      const c = await need(env, a.character_id, "character"), pics = await rows(env, "kind = 'file' AND json_extract(data, '$.character') = ? ORDER BY created_at", c.id), cover = pics.find((f) => f.id === c.data.cover) || (c.data.cover ? (await rows(env, "id = ?", str(c.data.cover, 48)))[0] : undefined) || pics.find((f) => f.data.thumb);
-      return { text: `# ${head(c)}\n${part("Who", c.data.role)}${part("Personality", c.data.about)}${part("Sounds like", c.data.voice)}${part("Look, as a prompt", c.data.prompt)}${part("Higgsfield character element (only works in the account that made it)", c.data.element)}${pics.length ? `Pictures, with links that work for 6 hours (Higgsfield can bring one in from its link, to use as the reference):\n${(await Promise.all(pics.slice(0, 12).map(async (f) => `- ${head(f)}: ${await linkFor(env, f.id)}`))).join("\n")}\n` : ""}${await said(env, c.id)}`, image: cover && (await picture(env, cover)) };
+      const who = await names(env), c = await need(env, a.character_id, "character"), pics = await rows(env, "kind = 'file' AND json_extract(data, '$.character') = ? ORDER BY created_at", c.id), cover = pics.find((f) => f.id === c.data.cover) || (c.data.cover ? (await rows(env, "id = ?", str(c.data.cover, 48)))[0] : undefined) || pics.find((f) => f.data.thumb);
+      return { text: `# ${head(c)}\n${part("Who", c.data.role)}${part("Personality", c.data.about)}${part("Sounds like", c.data.voice)}${part("Look, as a prompt", c.data.prompt)}${c.data.newIn ? `New, made for an episode. Its look is ${c.data.lookAt ? `approved by ${who(c.data.lookBy)}` : c.data.lookWhy ? `not approved: ${who(c.data.lookAskBy)} asked for this change: ${c.data.lookWhy}` : c.data.cover ? "waiting for a person to approve it" : "not drawn yet"}. Do not animate them before it is approved.\n` : ""}${part("Higgsfield character element (only works in the account that made it)", c.data.element)}${pics.length ? `Pictures, with links that work for 6 hours (Higgsfield can bring one in from its link, to use as the reference):\n${(await Promise.all(pics.slice(0, 12).map(async (f) => `- ${head(f)}: ${await linkFor(env, f.id)}`))).join("\n")}\n` : ""}${await said(env, c.id)}`, image: cover && (await picture(env, cover)) };
     },
   },
   get_prompts: {
@@ -386,12 +386,12 @@ const TOOLS: Record<string, Tool> = {
     },
   },
   start_take: {
-    title: "Set credits aside for a picture or clip", description: "Call this right before making a start picture or a clip for an approved episode, with the real price (0 if it is free). It checks the person's approval and spending limit. If it says no, do not make it.", write: true, need: ["credits"], props: { shot_id: S("Shot id from next_step"), frame: { type: "boolean", description: "true when this is the start picture of the shot, not its clip" }, episode_id: S("Only for a picture of a place"), place: S("Only for a picture of a place: its name, exactly as next_step gave it"), credits: { type: "number", description: "The real price from Higgsfield's cost estimate, right now" }, done_by: OWN },
+    title: "Set credits aside for a picture or clip", description: "Call this right before making a start picture or a clip for an approved episode, with the real price (0 if it is free). It checks the person's approval and spending limit. If it says no, do not make it.", write: true, need: ["credits"], props: { shot_id: S("Shot id from next_step"), frame: { type: "boolean", description: "true when this is the start picture of the shot, not its clip" }, episode_id: S("Only for a picture of a place or of a new character"), character_id: S("Only for the picture of a new character, from next_step"), place: S("Only for a picture of a place: its name, exactly as next_step gave it"), credits: { type: "number", description: "The real price from Higgsfield's cost estimate, right now" }, done_by: OWN },
     run: (env, me, a) => startTake(env, me, a),
   },
   finish_take: {
     title: "Say how a clip came out", description: "Closes a try from start_take. good saves the clip on its shot. bad keeps what was wrong so the next try can fix it. failed means nothing was made or charged, and gives the credits back.", write: true, need: ["take_id", "result"],
-    props: { take_id: S("From start_take"), result: S("How it came out", { enum: ["good", "bad", "failed"] }), why: S("For bad: exactly what is wrong"), url: S("For good: the Higgsfield result link"), title: S("What it shows, in a few words"), prompt: S("The full prompt used"), model: S("Model and settings"), credits: { type: "number", description: "Only if the charge was different from the price" }, checked_by: { type: "string", enum: ["crew_agent", "fresh_agent", "myself"], description: "Who judged it. crew_agent: the saved agent named checker. fresh_agent: another separate agent that did not make it. myself: the one that made it, or you. Say what is true." } },
+    props: { take_id: S("From start_take"), result: S("How it came out", { enum: ["good", "bad", "failed"] }), why: S("For bad: exactly what is wrong. For good: small things the checker noted, so the next one does better (optional)"), url: S("For good: the Higgsfield result link"), title: S("What it shows, in a few words"), prompt: S("The full prompt used"), model: S("Model and settings"), credits: { type: "number", description: "Only if the charge was different from the price" }, checked_by: { type: "string", enum: ["crew_agent", "fresh_agent", "myself"], description: "Who judged it. crew_agent: the saved agent named checker. fresh_agent: another separate agent that did not make it. myself: the one that made it, or you. Say what is true." } },
     run: (env, me, a) => finishTake(env, me, a),
   },
   save_cut: {
@@ -441,9 +441,10 @@ const TOOLS: Record<string, Tool> = {
   },
   save_episode: {
     title: "Add or change an episode", description: "Makes a new episode, or changes the title, pitch or kind of one. Leave episode_id out to make a new one.", write: true,
-    props: { episode_id: S("Only to change an existing one"), show_id: S("Which show a new episode goes in"), title: S("Title"), pitch: S("What happens"), minutes: { type: "number", description: "How long it should be, in minutes of story" }, anyway: { type: "boolean", description: "Make it even though one with this name exists. Ask the person first." }, kind: S("episode, short or intro", { enum: ["episode", "short", "intro"] }) },
+    props: { episode_id: S("Only to change an existing one"), show_id: S("Which show a new episode goes in"), title: S("Title"), pitch: S("What happens"), minutes: { type: "number", description: "How long it should be, in minutes of story" }, anyway: { type: "boolean", description: "Make it even though one with this name exists. Ask the person first." }, kind: S("episode, short or intro", { enum: ["episode", "short", "intro"] }), skip_names: { type: "array", items: { type: "string" }, maxItems: 30, description: "Names in the script or the shots that need no character page: a narrator, a crowd, or another name for someone who already has a page" } },
     async run(env, me, a) {
       const set = cleanData(Object.fromEntries([["title", a.title], ["pitch", a.pitch], ["type", a.kind]].filter((x) => typeof x[1] === "string" && x[1])));
+      if (Array.isArray(a.skip_names) && a.episode_id) { const cur = (await need(env, a.episode_id, "episode")).data.notCast; set.notCast = [...new Set([...(Array.isArray(cur) ? cur : []), ...a.skip_names].map((x) => str(x, 60)).filter(Boolean))].slice(0, 100); }
       if (lenOf(a.minutes)) set.mins = lenOf(a.minutes);
       if (a.episode_id) { const e = await need(env, a.episode_id, "episode"); await save(env, me.email, (await getDoc(env, e.id)), { set }); return `Changed ${titleOf({ ...e.data, ...set })} [id ${e.id}]. ${SEE}`; }
       if (!set.title) throw new Fail(400, "A new episode needs a title.");
@@ -559,8 +560,32 @@ const TOOLS: Record<string, Tool> = {
     run: (env, me, a) => addOne(env, me, "prompt", a.show_id, { title: a.title, prompt: a.prompt, model: a.model, notes: a.notes }),
   },
   save_character: {
-    title: "Add a character", description: "Adds a new character to a show.", write: true, need: ["name"], props: { name: S("Name"), role: S("Who are they"), about: S("Personality, habits, running jokes"), voice: S("How they sound"), prompt: S("Their look, written as a prompt"), show_id: S("Which show") },
-    run: (env, me, a) => addOne(env, me, "character", a.show_id, { name: a.name, role: a.role, about: a.about, voice: a.voice, prompt: a.prompt }),
+    title: "Add a character", description: "Adds a new character to a show.", write: true, props: { name: S("Name"), role: S("Who are they"), about: S("Personality, habits, running jokes"), voice: S("How they sound"), prompt: S("Their look, written as a prompt"), show_id: S("Which show"), episode_id: S("Only when a job from next_step asks for a page for someone new in that episode"), character_id: S("Only to save the Higgsfield element of a character who already has a page"), element: S("With character_id: the id of their Higgsfield element, or the word none if one cannot be made"), done_by: OWN },
+    async run(env, me, a) {
+      if (a.character_id) {
+        const c = await need(env, a.character_id, "character"), el = str(a.element, 200);
+        if (!el) throw new Fail(400, "Give the element's id, or the word none.");
+        await save(env, me.email, await getDoc(env, c.id), { set: el.toLowerCase() === "none" ? { elementNo: true } : { element: el, elementBy: me.email, elementNo: false } });
+        await env.DB.batch([wrote(env, me, c.id, el.toLowerCase() === "none" ? `could not save ${titleOf(c.data)} as a Higgsfield element` : `saved ${titleOf(c.data)} as a Higgsfield element`), bump(env)]);
+        return el.toLowerCase() === "none" ? `Noted. ${titleOf(c.data)}'s picture is used as the reference.` : `Saved. Every picture and clip with ${titleOf(c.data)} gets this element to reference. It only works in this person's Higgsfield.`;
+      }
+      if (!str(a.name, 80)) throw new Fail(400, "A character needs a name.");
+      if (!a.episode_id) return addOne(env, me, "character", a.show_id, { name: a.name, role: a.role, about: a.about, voice: a.voice, prompt: a.prompt });
+      // Someone new in an episode: the page is tied to it, and the look waits for a person before anyone animates them.
+      const e = await need(env, a.episode_id, "episode"), name = str(a.name, 80), flat = (n: unknown) => String(n ?? "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim().replace(/^the /, "");
+      if (!flat(name)) throw new Fail(400, "A character needs a name.");
+      const twin = (await rows(env, "kind = 'character'")).find((c) => c.show_id === e.show_id && flat(titleOf(c.data)) === flat(name));
+      if (twin) return `${head(twin)} already has a page. Nothing was added.`;
+      const id = newId(), data = cleanData(Object.fromEntries(Object.entries({ name, role: a.role, about: a.about, voice: a.voice, prompt: a.prompt }).filter((x) => typeof x[1] === "string" && x[1])));
+      await insert(env, me.email, { id, kind: "character", show_id: e.show_id, episode_id: null, deleted: 0, data }).run();
+      await env.DB.batch([
+        env.DB.prepare("UPDATE work_docs SET data = json_set(data, '$.newIn', ?1) WHERE id = ?2").bind(e.id, id),
+        // Their lines in this script point at the new page from now on.
+        env.DB.prepare("UPDATE work_docs SET data = json_set(data, '$.who', ?1) WHERE deleted = 0 AND kind = 'line' AND episode_id = ?2 AND COALESCE(json_extract(data, '$.who'), '') = '' AND lower(json_extract(data, '$.by')) = lower(?3)").bind(id, e.id, name),
+        wrote(env, me, id, `added the new character "${name}" for "${titleOf(e.data)}"`), bump(env)]);
+      await endTurn(env, me, e.id, "cast", { about: id, what: `Wrote the page of ${name}`, by: a.done_by });
+      return `Added ${name} [id ${id}] as a new character of ${head(e)}. Their picture is made after the plan is approved, and a person approves the look before anyone animates them. ${SEE}`;
+    },
   },
   comment: {
     title: "Leave a comment", description: "Comments on an episode, character, file, idea or shot, or writes in the group chat. Everyone sees it under this person's name.", write: true, need: ["about_id", "text"], props: { about_id: S("The id it is about, or the word chat"), text: S("The comment") },

@@ -558,6 +558,14 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   storyboard-artist, wireframe-maker, set-painter, picture-maker, clip-maker, editor, checker; agent files with locked tools, kept in a person's Claude, not in this repo),
   1 another fresh agent, 0 the helper itself. A character plays an agent when its `data.agent` is the role key (`castSheet()`; only the picture changes). "How an episode got
   made" plays the diary back (`crewStory()`; the page does not redraw while it plays, `crewPlaying`). `crewNow()` shows who has it on the episode panel.
+- New characters (engine.ts `strangers()`, `markLook()`, `startCharTake()`; page `castBox()`): a name that talks in the script or stands in a shot's `cast` and has no character
+  page gets one from the character designer (`ROLES.cast`, saved agent character-designer) before the storyboard, through `save_character` with `episode_id` (sets `newIn`, server
+  only, and points that script's lines at the new page). `save_episode` `skip_names` (`data.notCast`) sets a name aside. Once a plan was ever approved, no such job is slipped in.
+  After the OK the designer makes one picture each first (a take keyed `char:<id>`, 2 credits, in the estimate), and no shot with them is handed out until a person approves the
+  look on the episode (`POST doc/:id/look` {v: yes / no, why}; `lookBy`, `lookAt`, `lookWhy`, `lookAskBy`, `lookAskAt`, `lookPicAt` are server only). Shots without them go on.
+  A change asked for means a new picture inside the same limit. After the yes, the designer saves them as a Higgsfield element (`save_character` with `character_id` and
+  `element`, or `none`; `elementBy` is whose Higgsfield it is in) and picture and clip jobs reference it. Characters people made themselves are never held back.
+  The checker's bar (`BAR`): bad only for what a viewer would notice; small background things are notes, passed on through `finish_take` `why` on a good try.
 - Start here (`src/start.ts`, migration 0024): a button runs the person's own Claude in the background. Each person saves one task in their Claude account
   with an API trigger and puts its Fire URL and token in People and settings (`startBox()`). `POST start/go` writes the request to `work_jobs`, then calls that URL;
   the task reads it back with the connector's `next_request` and says how it goes with `report` (`jobBar()` shows it). The token is AES-GCM encrypted with a key made

@@ -829,7 +829,13 @@
   const setupPic = (e, k) => !!k && by("file").some((f) => f.episode_id === e.id && f.data.setup === k && isImg(f));
   const framesLeft = (e, l) => { const keys = new Set(); let n = 0; for (const s of l) { if (hasPic(s)) continue; const k = setupKey(s); if (!k) n++; else if (!setupPic(e, k)) keys.add(k); } return n + keys.size; };
   const shotCost = (e, s) => round(shotSecs(s) * rateOf(e) + (hasPic(s) || setupPic(e, setupKey(s)) ? 0 : FRAME));
-  const costOf = (e, l) => { const left = placesLeft(e), pics = [...new Set(l.map((s) => s.data.place || "the main place"))].filter((p) => left.includes(p)).length; return round(l.reduce((n, s) => n + shotSecs(s), 0) * rateOf(e) + framesLeft(e, l) * FRAME + pics * 2); };
+  // New characters: made by Claude for an episode, held back until a person approves the look.
+  const flatName = (n) => String(n ?? "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim().replace(/^the /, "");
+  const inShot = (c, s) => (Array.isArray(s.data.cast) ? s.data.cast : []).some((n) => n === c.id || (flatName(n) && flatName(n) === flatName(title(c))));
+  const lookWait = (c) => !!c.data.newIn && !c.data.lookAt;
+  const needsFace = (c) => !c.data.cover || (c.data.lookAskAt || 0) > (c.data.lookPicAt || 0);
+  const newCast = (e) => by("character").filter((c) => c.data.newIn && (c.data.newIn === e.id || (lookWait(c) && shots(e.id).some((s) => inShot(c, s)))));
+  const costOf = (e, l) => { const left = placesLeft(e), pics = [...new Set(l.map((s) => s.data.place || "the main place"))].filter((p) => left.includes(p)).length, faces = newCast(e).filter((c) => lookWait(c) && needsFace(c) && l.some((s) => inShot(c, s))).length; return round(l.reduce((n, s) => n + shotSecs(s), 0) * rateOf(e) + framesLeft(e, l) * FRAME + pics * 2 + faces * 2); };
   /** How long the person wants the episode, in minutes of story. The theme comes on top. */
   const minsOf = (e) => { const m = Number(e.data.mins); return m >= 0.5 && m <= 60 ? m : 0; };
   const LENGTHS = [[2, "A short", "about 2 minutes"], [7, "One part", "about 7 minutes"], [10, "A full episode", "about 10 minutes"]];
@@ -890,6 +896,7 @@
     const at = engineAt(e), l = shots(e.id), r = e.data.run;
     if (jobOn(e)) return "Claude is working on it";
     if (fixWait(e).length) return "Changes are waiting for an OK";
+    if (newCast(e).some((c) => lookWait(c) && !needsFace(c))) return "A new character is waiting for you to approve the look";
     if (at === 6) return "The cut is in";
     if (at === 3) return r?.stale ? "The plan changed. It needs an OK again" : "Step 4 of 6. Waiting for an OK";
     if (at === 4) return testDone(e) ? (runKind(e) === "test" ? "The test clips are in" : "A part is in. Watch it") : testIds(e).length ? `${runKind(e) === "test" ? "Test" : "This part"}: ${testIds(e).filter((id) => isDone(doc(id))).length} of ${count(testIds(e).length, "clip")} made` : `Step 5 of 6. ${l.filter(isClip).length} of ${l.length} clips made`;
@@ -1069,6 +1076,27 @@
     t.focus();
   }
   /** The episode in sections of about half a minute: watch each one, approve it or say what to change. */
+  /** Someone new in this episode: their page, their picture, and a person's yes before anyone animates them. */
+  function askLook(c) {
+    const t = h("textarea", { rows: 3, maxlength: 1000, "aria-label": "What should change?", placeholder: "What should change about the look?" });
+    const d = modal(`What should change about ${title(c)}?`, h("form", { class: "stack", onsubmit: guard(async (ev) => { ev.preventDefault(); if (!t.value.trim()) return toast("Say what should change."); await api(`doc/${c.id}/look`, { v: "no", why: t.value.trim() }); d.close(); await sync(true); toast("Written down. Claude makes a new picture the next time it works on this."); }) },
+      t, h("p", { class: "sm muted" }, "A new picture costs about 2 credits and comes out of the limit you approved. Nothing with this character is animated until you or someone else approves the look."), h("button", { class: "btn hot" }, "Ask for a new picture")), { light: true });
+    t.focus();
+  }
+  function castBox(e) {
+    const l = newCast(e); if (!l.length) return null;
+    const wait = l.filter((c) => lookWait(c) && !needsFace(c)).length;
+    return sect("New characters", h("span", { class: "muted sm" }, wait ? `${count(wait, "look")} to approve` : l.every((c) => c.data.lookAt) ? "All approved" : "Pictures come after your OK"), h("div", { class: "newcast" }, l.map((c) => {
+      const p = charPic(c), ok = !!c.data.lookAt, ask = !ok && c.data.lookWhy, ready = !ok && !needsFace(c);
+      return h("div", { class: "newchar" + (ready ? " ready" : "") }, h("a", { class: "ncpic", href: "#character-" + c.id, "aria-label": "Open " + title(c) }, p || h("span", { class: "muted sm" }, "No picture yet")),
+        h("div", { class: "stack grow" }, h("div", { class: "row" }, h("a", { href: "#character-" + c.id }, h("strong", {}, title(c))), h("span", { class: "tchip " + (ok ? "ok" : ready ? "on" : "") }, ok ? `Look approved by ${name(c.data.lookBy)}` : ask ? "Change asked" : ready ? "Waiting for your eye" : "Not drawn yet")),
+          c.data.prompt ? h("p", { class: "sm muted nclook" }, c.data.prompt) : null,
+          ok ? h("p", { class: "sm muted" }, c.data.element ? `Saved in Higgsfield as a character${c.data.elementBy ? ` (${name(c.data.elementBy)}'s account)` : ""}, so every shot uses the same one.` : c.data.elementNo ? "Could not be saved in Higgsfield as a character, so their picture is used as the reference." : "Next, Claude saves them in Higgsfield as a character, so every shot uses the same one.") : null,
+          ask ? h("p", { class: "sm" }, `${name(c.data.lookAskBy)} asked: ${c.data.lookWhy}`) : null,
+          !ok && !p ? h("p", { class: "sm muted" }, "The character designer makes their picture first, right after you approve the plan. Nothing with them is animated until you or someone else approves the look.") : null,
+          p && !ask ? h("div", { class: "row" }, !ok && btn("Looks good", guard(async () => { await api(`doc/${c.id}/look`, { v: "yes" }); await sync(true); toast(`${title(c)} is approved.`); }), "hot small"), btn(ok ? "Change the look" : "Needs changes", () => askLook(c), "small")) : null));
+    })));
+  }
   function sectionsBox(e) {
     const secs = sectionsOf(e), l = shots(e.id); if (!secs.length || !l.some((s) => isClip(s) || hasPic(s))) return null;
     const okd = secs.filter((x) => secState(x) === "ok").length, final = videos(e)[0];
@@ -1123,6 +1151,7 @@
   // What each one does is written here in plain words. The exact brief each one gets lives in the engine.
   const CREW = [
     { k: "script", n: "The script writer", step: "Step 1", c: "#7c3aed", does: "I write the script from the pitch: one lesson, short lines, and real pauses where a child can answer.", gets: "The pitch, the length you picked and the Good to know pages.", can: "Save the script. Nothing else.", by: "A checker reads it first. Then you do." },
+    { k: "cast", n: "The character designer", step: "When someone is new", c: "#b0489a", does: "I give anyone new in a script a page and a look that fits the cast. After your OK I make their picture, and once you approve the look I save them in Higgsfield so every shot uses the same character.", gets: "The script, the look guide and the cast pages.", can: "Write a character page, and make one picture inside your limit.", by: "The checker, and then you. Nothing with a new character is animated until a person approves the look." },
     { k: "board", n: "The storyboard artist", step: "Step 2", c: "#2447e0", does: "I turn the finished script into shots. Each one gets a full prompt, a place and a framing.", gets: "The finished script and the look guide.", can: "Save shots. I do not change the story or the lines.", by: "You, when you watch the rough cartoon." },
     { k: "wire", n: "The rough cartoon maker", step: "Step 3", c: "#00796f", does: "I make the rough cartoon, so you can judge the story and the timing before any credits are spent.", gets: "The script and the storyboard.", can: "Save the rough cartoon.", by: "You, before you give your OK." },
     { k: "place", n: "The set painter", step: "Step 5", c: "#2f8f5b", does: "I paint one empty picture of each place. Every clip there copies it.", gets: "The name of the place, the look and the style pictures.", can: "Make one picture, inside your limit.", by: "The checker." },
@@ -1140,6 +1169,7 @@
     clip: '<rect x="3" y="9" width="18" height="11" rx="2"/><path d="M3 9l3-5 4 5 3-5 4 5 3-5"/>',
     cut: '<circle cx="6" cy="7" r="2.5"/><circle cx="6" cy="17" r="2.5"/><path d="M8 8.5L20 18M8 15.5L20 6"/>',
     check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/>',
+    cast: '<circle cx="12" cy="9" r="4"/><path d="M5 20c1-4 4-6 7-6s6 2 7 6"/>',
   };
   const crew = (k) => CREW.find((r) => r.k === k);
   const turns = () => S.turns || [];
@@ -1153,7 +1183,7 @@
     return el;
   }
   const low = (s) => s.slice(0, 1).toLowerCase() + s.slice(1);
-  const DOING = { script: "Writing the script", board: "Drawing the storyboard", wire: "Making the rough cartoon", place: "Painting a place", frame: "Making a start picture", clip: "Making a clip", cut: "Putting the cut together", check: "Checking" };
+  const DOING = { script: "Writing the script", board: "Drawing the storyboard", wire: "Making the rough cartoon", place: "Painting a place", frame: "Making a start picture", clip: "Making a clip", cut: "Putting the cut together", check: "Checking", cast: "Designing a character" };
   const turnText = (t) => (t.role === "check" ? `${t.status === "bad" ? "Threw out" : "Passed"}: ${low(t.what || "the work")}` : t.status === "on" ? (t.what ? `Making ${low(t.what).replace(/^shot /, "the clip for shot ").replace(/^start picture/, "the start picture").replace(/^picture of/, "a picture of")}` : DOING[t.role]) : t.what || "Finished a job");
   function turnRow(t, o = {}) {
     const r = crew(t.role); if (!r) return null;
@@ -1225,9 +1255,9 @@
     const you = h("div", { class: "crewcard you" }, h("span", { class: "steptag" }, "Step 4"), face(S.me.email, "big"), h("strong", {}, "You"), h("p", { class: "sm" }, "Watch the rough cartoon, give your OK and set the spending limit. Nothing is paid for before this."), h("span", { class: "cstate" }, "Only a person can do this"));
     const line = CREW.filter((r) => r.k !== "check");
     return [h("h1", {}, "The crew"),
-      h("p", { class: "lead narrow" }, "Eight helpers take an episode from a pitch to a finished video. Each one is a fresh Claude with one job and only its own instructions. They run in your own Claude, on your own plan, and stop when the job is done."),
+      h("p", { class: "lead narrow" }, "Nine helpers take an episode from a pitch to a finished video. Each one is a fresh Claude with one job and only its own instructions. They run in your own Claude, on your own plan, and stop when the job is done."),
       live.length ? h("div", { class: "turns" }, live.map((t) => turnRow(t, { who: true }))) : null,
-      h("div", { class: "crewgrid" }, line.slice(0, 3).map(card), you, line.slice(3).map(card), card(crew("check"))),
+      h("div", { class: "crewgrid" }, line.slice(0, 4).map(card), you, line.slice(4).map(card), card(crew("check"))),
       crewStory() || h("p", { class: "muted pad8" }, "Nobody has had a job yet. When Claude works on an episode, each job shows up here while it happens.")];
   }
 
@@ -1449,7 +1479,7 @@
     const scenes = scenesOf(e.id).filter((s) => s.head).length, secs = list.reduce((n, s) => n + shotSecs(s), 0);
     const row = (tabName, t, sub) => h("a", { class: "rowlink", href: `#${base}/${tabName}` }, h("strong", { class: "grow" }, t), h("span", { class: "muted" }, sub), icon("next"));
     return [h("div", { class: "top" }, crumb(showHash(e.show_id, "episodes"), "Episodes"), h("div", { class: "row nowrap" }, h("div", { class: "grow" }, quiet(e, "title", note, { class: "quiet h1", "aria-label": "Episode title" })), note, ibtn("more", "More", more)), sixPills(e)),
-      h("div", { class: "epmain" }, h("div", { class: "stack stagebox" }, stage), panel(e)), sectionsBox(e),
+      h("div", { class: "epmain" }, h("div", { class: "stack stagebox" }, stage), panel(e)), castBox(e), sectionsBox(e),
       h("div", { class: "rows" }, row("script", "Script", scriptOf(e) ? (scenes ? count(scenes, "scene") : "Written") : "Not written yet"), row("shots", "Storyboard", list.length ? `${count(list.length, "shot")}, ${clock(secs)}` : "No shots yet"),
         row("wire", "Rough cartoon", e.data.wire ? "Watch it or change the text behind it" : "Not made yet"), fs.length ? row("files", "Files", count(fs.length, "file")) : null),
       h("section", { class: "stack epnotes" }, h("div", { class: "row end" }, h("h2", {}, "Notes"), others().length ? h("button", { type: "button", class: "link", onclick: () => tell(doc(e.id) || e) }, others().length > 1 ? "Send it to someone" : `Send it to ${others()[0].name}`) : null),
