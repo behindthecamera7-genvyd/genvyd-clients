@@ -95,8 +95,41 @@ const ROLES: Record<string, [string, string]> = {
   clip: ["The clip maker", "You make one clip, once, by bringing the start picture to life. The picture already decides how everyone looks, so you write only what moves, who says the line and how, and the sounds. You do not judge your own clip."],
   cut: ["The editor", "You join what is there, in storyboard order. You make no new clips and spend no credits."],
 };
-const hand = (k: string) => `AGENT FOR THIS JOB: ${ROLES[k][0]}. Give the whole job below to a fresh agent that has done no other step of this episode, and pass it this text. If you cannot start agents, do it yourself and keep to this role.\n${ROLES[k][1]}\n`;
-const CHECKER = "the checker: a second fresh agent that has not seen the prompt and did not make this";
+/** The name each one is saved under in a person's Claude, when they have saved the crew there. Saved agents have their own locked tools. */
+export const SAVED: Record<string, string> = { script: "script-writer", board: "storyboard-artist", wire: "wireframe-maker", place: "set-painter", frame: "picture-maker", clip: "clip-maker", cut: "editor", check: "checker" };
+const hand = (k: string) => `AGENT FOR THIS JOB: ${ROLES[k][0]}. If you have a saved agent named ${SAVED[k]}, use it. If not, give the whole job below to a fresh agent that has done no other step of this episode. Either way pass it this text. If you cannot start agents, do it yourself and keep to this role.\n${ROLES[k][1]}\nThe Workhouse shows who did what, so say what is true. When this job saves its work or starts a try, pass done_by: crew_agent if the saved agent ${SAVED[k]} did it, fresh_agent if another separate agent did, or myself if you did it yourself. With finish_take, pass checked_by the same way for the one who judged it (the saved agent for that is named ${SAVED.check}).\n`;
+
+/**
+ * The crew's diary: one row each time an agent takes a job, so the page can show who is working and what each one made.
+ * It is only for looking at. Nothing reads it to decide anything, and a miss here never stops the work.
+ */
+const ROLE_KEY: Record<string, string> = Object.fromEntries(Object.entries(ROLES).map(([k, v]) => [v[0], k]));
+/** Who really did it: 2 the saved agent with its own locked tools, 1 another separate agent, 0 the helper itself, null when nobody said. */
+const apart = (v: unknown) => (v === "crew_agent" ? 2 : v === "fresh_agent" ? 1 : v === "myself" ? 0 : null);
+export async function takeTurn(env: WorkEnv, me: Member, ep: string, role: string, about = "", what = "", by?: unknown): Promise<void> {
+  try {
+    const t = now(), open = await env.DB.prepare("SELECT id, about FROM work_turns WHERE episode_id = ?1 AND email = ?2 AND role = ?3 AND status = 'on' ORDER BY created_at DESC LIMIT 1").bind(ep, me.email, role).first<{ id: string; about: string }>();
+    const same = !!open && (!about || !open.about || open.about === about);
+    await env.DB.batch([
+      // Whatever else this person's Claude still had open on this episode was left behind.
+      env.DB.prepare("UPDATE work_turns SET status = 'left', done_at = ?1 WHERE episode_id = ?2 AND email = ?3 AND status = 'on' AND id != ?4").bind(t, ep, me.email, same ? open!.id : ""),
+      same
+        ? env.DB.prepare("UPDATE work_turns SET at = ?1, about = CASE WHEN ?2 != '' THEN ?2 ELSE about END, what = CASE WHEN ?3 != '' THEN ?3 ELSE what END, own = COALESCE(?4, own) WHERE id = ?5").bind(t, about, what, apart(by), open!.id)
+        : env.DB.prepare("INSERT INTO work_turns (id, episode_id, role, email, about, what, own, created_at, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)").bind(newId(), ep, role, me.email, about, what, apart(by), t),
+      bump(env),
+    ]);
+  } catch { /* the diary is never worth failing a job for */ }
+}
+export async function endTurn(env: WorkEnv, me: Member, ep: string, role: string, o: { about?: string; what: string; ref?: string; status?: "done" | "bad" | "left"; why?: string; by?: unknown }): Promise<void> {
+  try {
+    const t = now(), about = o.about || "", open = await env.DB.prepare("SELECT id FROM work_turns WHERE episode_id = ?1 AND email = ?2 AND role = ?3 AND status = 'on' AND (?4 = '' OR about = '' OR about = ?4) ORDER BY created_at DESC LIMIT 1").bind(ep, me.email, role, about).first<{ id: string }>();
+    await env.DB.batch([open
+      ? env.DB.prepare("UPDATE work_turns SET status = ?1, what = ?2, ref = ?3, why = ?4, own = COALESCE(?5, own), about = CASE WHEN ?6 != '' THEN ?6 ELSE about END, at = ?7, done_at = ?7 WHERE id = ?8").bind(o.status || "done", o.what, o.ref || "", o.why || "", apart(o.by), about, t, open.id)
+      : env.DB.prepare("INSERT INTO work_turns (id, episode_id, role, email, about, what, ref, status, own, why, created_at, at, done_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11, ?11)").bind(newId(), ep, role, me.email, about, o.what, o.ref || "", o.status || "done", apart(o.by), o.why || "", t),
+      bump(env)]);
+  } catch { /* same */ }
+}
+const CHECKER = "the checker: a second fresh agent that has not seen the prompt and did not make this (the saved agent named checker, if you have it)";
 const makerName = (e: View) => str(e.data.clips, 80) || "Muse Video 2.0 on Higgsfield";
 
 /** The person's OK, from the page only: starts the paid part with a cap, or stops it. */
@@ -140,6 +173,7 @@ export async function nextStep(env: WorkEnv, me: Member, id: string, picture: (f
   const text = await stepText(env, me, id, picture), who = /AGENT FOR THIS JOB: ([^.\n]+)\./.exec(text);
   // Whoever pressed Start sees which agent has it.
   if (who) await touch(env, me, id, `${who[1]} is on it`);
+  if (who && ROLE_KEY[who[1]]) await takeTurn(env, me, id, ROLE_KEY[who[1]]);
   return text;
 }
 async function stepText(env: WorkEnv, me: Member, id: string, picture: (f: View) => Promise<string>): Promise<string> {
@@ -227,6 +261,7 @@ export async function startTake(env: WorkEnv, me: Member, a: Data): Promise<stri
   if (!r.meta.changes) { if (s) await claim(env, me, await getDoc(env, s.id), false); throw new Fail(409, `That would go over the limit: ${used} of ${run.cap} credits used, and this costs ${cost}. Stop and tell the person. Only they can raise it, in the Workhouse. Nothing was started.`); }
   await bump(env).run();
   await touch(env, me, e.id, s ? `Making ${frame ? "the start picture for " : ""}shot ${n} of ${list.length}` : `Making a picture of ${place}`);
+  await takeTurn(env, me, e.id, s ? (frame ? "frame" : "clip") : "place", s ? s.id : place, what, a.done_by);
   return `Go ahead. take_id ${id}. ${cost} credits set aside, ${used} of ${run.cap} used. Make it once, check it, then finish_take.`;
 }
 
@@ -249,6 +284,10 @@ export async function finishTake(env: WorkEnv, me: Member, a: Data): Promise<str
   }
   const real = a.credits === undefined ? t.credits : Math.min(5000, Math.max(0, Number(a.credits) || 0));
   await env.DB.batch([env.DB.prepare("UPDATE work_takes SET status = ?, why = ?, credits = ?, done_at = ? WHERE id = ? AND status = 'out'").bind(how === "failed" ? "free" : how, why, how === "failed" ? 0 : real, now(), t.id), log(env, me.email, t.episode_id, `(with Claude) ${how === "good" ? "made" : how === "bad" ? "threw out a try at" : "had no luck with"} ${t.what.toLowerCase()}`), bump(env)]);
+  // The diary: the maker's try ends, and the one who judged it gets a line of their own.
+  const about = spot || (frame ? t.shot_id.slice(6) : t.shot_id);
+  await endTurn(env, me, t.episode_id, spot ? "place" : frame ? "frame" : "clip", { about, what: t.what, ref: how === "good" ? t.id : "", status: how === "good" ? "done" : how === "bad" ? "bad" : "left", why });
+  if (how !== "failed") await endTurn(env, me, t.episode_id, "check", { about, what: t.what, ref: how === "good" ? t.id : "", status: how === "good" ? "done" : "bad", why, by: a.checked_by });
   return `${how === "good" ? (s ? (frame ? "Saved. It is the start picture of the shot now." : "Saved, and it is on the shot.") : "Saved. Every shot there will use it.") : how === "bad" ? "Noted, the next try will see why." : "Closed, no credits counted."} Used ${spent(await takesOf(env, t.episode_id))} credits so far. Call next_step.`;
 }
 

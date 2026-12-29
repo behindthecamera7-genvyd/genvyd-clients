@@ -39,7 +39,7 @@ export type Data = Record<string, unknown>;
 type Part = { p: string; s: number };
 
 export const WORK_DIR = "_Workhouse";
-const WORK_TABLES = ["work_members", "work_docs", "work_versions", "work_comments", "work_votes", "work_log", "work_takes", "work_rev"];
+const WORK_TABLES = ["work_members", "work_docs", "work_versions", "work_comments", "work_votes", "work_log", "work_takes", "work_turns", "work_rev"];
 const DROP_DIR = "Drop big files here";
 /** Claude puts finished files here, each with a small .json beside it saying where it belongs. */
 const INBOX_DIR = "From Claude";
@@ -491,7 +491,8 @@ async function state(env: WorkEnv, url: URL, me: Member, admin: boolean): Promis
   const rev = (revR.results[0] as { n: number }).n;
   const base = { rev, now: now(), me: { email: me.email, name: me.name, alerts: !!me.alerts, admin, view: me.view || "" }, mail: !!(env.CLIENT_NOTIFY_FROM && env.RESEND_API_KEY), members: memR.results };
   if (rev === known) return json({ ...base, same: true });
-  const [docs, comments, votes, logs, takes, jobs, start] = await env.DB.batch([
+  const [docs, comments, votes, logs, takes, jobs, start, turns] = await env.DB.batch([
+    // "left" turns are jobs nobody came back to: not worth showing.
     env.DB.prepare("SELECT * FROM work_docs WHERE deleted = 0 ORDER BY created_at"),
     env.DB.prepare("SELECT * FROM (SELECT * FROM work_comments ORDER BY id DESC LIMIT 3000) ORDER BY id"),
     env.DB.prepare("SELECT * FROM work_votes"),
@@ -499,9 +500,10 @@ async function state(env: WorkEnv, url: URL, me: Member, admin: boolean): Promis
     env.DB.prepare("SELECT * FROM work_takes ORDER BY created_at DESC LIMIT 1000"),
     recentJobs(env),
     canStart(env, me.email),
+    env.DB.prepare("SELECT * FROM work_turns WHERE status != 'left' ORDER BY created_at DESC LIMIT 600"),
   ]);
   const all = (docs.results as Doc[]).map(view); markStale(all);
-  return json({ ...base, docs: all.filter((d) => d.kind !== "note" || d.created_by === me.email || d.data.to === me.email), comments: comments.results, votes: votes.results, log: logs.results, takes: takes.results, jobs: jobs.results, start: !!start.results.length });
+  return json({ ...base, docs: all.filter((d) => d.kind !== "note" || d.created_by === me.email || d.data.to === me.email), comments: comments.results, votes: votes.results, log: logs.results, takes: takes.results, jobs: jobs.results, start: !!start.results.length, turns: turns.results });
 }
 
 /** "Check this out": a note to one person, with the thing it is about. It waits at the top of their Workhouse until they open it. */

@@ -12,7 +12,7 @@
 import {
   type WorkEnv, type Doc, CLAIM_FOR, type Data, type Member, Fail, ID, KINDS, LABEL, TYPES, KIT_DIR,
   bulk, bump, claim, cleanData, importFile, extOf, getDoc, insert, link, log, media, nasHeaders, nasUrl, newId, now, readText, save, str, titleOf, view, picksOf, pickIdea } from "./workhouse";
-import { finishTake, nextStep, startTake } from "./engine";
+import { endTurn, finishTake, nextStep, startTake } from "./engine";
 import { nextRequest, report } from "./start";
 
 const HOUR = 3600_000;
@@ -260,6 +260,8 @@ function scriptText(lines: View[], cast: Map<string, string>): string {
   return lines.sort(byOrd).map(({ data: d }) => (d.t === "scene" ? `\nSCENE ${++n}. ${d.title || ""}` : d.t === "say" ? `${(cast.get(String(d.who)) || String(d.by || "SOMEONE")).toUpperCase()}${d.how ? ` (${d.how})` : ""}: ${d.text || ""}` : d.t === "pause" ? `(${Number(d.secs) || 0} second pause)` : String(d.text || ""))).join("\n").trim();
 }
 const wrote = (env: WorkEnv, me: Member, id: string, text: string) => log(env, me.email, id, `(with Claude) ${text}`);
+/** Asked on the tools the crew saves with. It is only shown on the Crew page. */
+const OWN = { type: "string", enum: ["crew_agent", "fresh_agent", "myself"], description: "Who is doing this job. crew_agent: the saved agent for this role. fresh_agent: another separate agent started just for this job. myself: you are doing it yourself. Say what is true: it only shows on the Crew page." };
 /** What someone is on: what they picked, or else the unfinished episode of theirs that changed last. */
 async function working(env: WorkEnv, episodes: View[]): Promise<string> {
   const m = (await env.DB.prepare("SELECT email, name, focus FROM work_members ORDER BY created_at").all<{ email: string; name: string; focus: string }>()).results;
@@ -384,22 +386,23 @@ const TOOLS: Record<string, Tool> = {
     },
   },
   start_take: {
-    title: "Set credits aside for a picture or clip", description: "Call this right before making a start picture or a clip for an approved episode, with the real price (0 if it is free). It checks the person's approval and spending limit. If it says no, do not make it.", write: true, need: ["credits"], props: { shot_id: S("Shot id from next_step"), frame: { type: "boolean", description: "true when this is the start picture of the shot, not its clip" }, episode_id: S("Only for a picture of a place"), place: S("Only for a picture of a place: its name, exactly as next_step gave it"), credits: { type: "number", description: "The real price from Higgsfield's cost estimate, right now" } },
+    title: "Set credits aside for a picture or clip", description: "Call this right before making a start picture or a clip for an approved episode, with the real price (0 if it is free). It checks the person's approval and spending limit. If it says no, do not make it.", write: true, need: ["credits"], props: { shot_id: S("Shot id from next_step"), frame: { type: "boolean", description: "true when this is the start picture of the shot, not its clip" }, episode_id: S("Only for a picture of a place"), place: S("Only for a picture of a place: its name, exactly as next_step gave it"), credits: { type: "number", description: "The real price from Higgsfield's cost estimate, right now" }, done_by: OWN },
     run: (env, me, a) => startTake(env, me, a),
   },
   finish_take: {
     title: "Say how a clip came out", description: "Closes a try from start_take. good saves the clip on its shot. bad keeps what was wrong so the next try can fix it. failed means nothing was made or charged, and gives the credits back.", write: true, need: ["take_id", "result"],
-    props: { take_id: S("From start_take"), result: S("How it came out", { enum: ["good", "bad", "failed"] }), why: S("For bad: exactly what is wrong"), url: S("For good: the Higgsfield result link"), title: S("What it shows, in a few words"), prompt: S("The full prompt used"), model: S("Model and settings"), credits: { type: "number", description: "Only if the charge was different from the price" } },
+    props: { take_id: S("From start_take"), result: S("How it came out", { enum: ["good", "bad", "failed"] }), why: S("For bad: exactly what is wrong"), url: S("For good: the Higgsfield result link"), title: S("What it shows, in a few words"), prompt: S("The full prompt used"), model: S("Model and settings"), credits: { type: "number", description: "Only if the charge was different from the price" }, checked_by: { type: "string", enum: ["crew_agent", "fresh_agent", "myself"], description: "Who judged it. crew_agent: the saved agent named checker. fresh_agent: another separate agent that did not make it. myself: the one that made it, or you. Say what is true." } },
     run: (env, me, a) => finishTake(env, me, a),
   },
   save_cut: {
-    title: "Save the finished cut", description: "Saves the put-together video of an episode from its Higgsfield link, for everyone to watch and approve. Save a fix as a new version: same title with v2, v3.", write: true, need: ["episode_id", "url"], props: { episode_id: S("Episode id"), url: S("The Higgsfield link to the finished .mp4"), title: S("Title, with v2 for a second version (optional)") },
+    title: "Save the finished cut", description: "Saves the put-together video of an episode from its Higgsfield link, for everyone to watch and approve. Save a fix as a new version: same title with v2, v3.", write: true, need: ["episode_id", "url"], props: { episode_id: S("Episode id"), url: S("The Higgsfield link to the finished .mp4"), title: S("Title, with v2 for a second version (optional)"), done_by: OWN },
     async run(env, me, a) {
       const e = await need(env, a.episode_id, "episode"), id = newId(), title = str(a.title, 200) || titleOf(e.data);
       if (!/\.(mp4|mov|webm)(\?|$)/i.test(str(a.url, 1000))) throw new Fail(400, "That is not a link to a video.");
       await importFile(env, me.email, { id, url: a.url, name: title, show_id: e.show_id, episode_id: e.id, quiet: true, data: { type: "episode", title } });
       await save(env, me.email, await getDoc(env, e.id), { set: { stage: "Edit" } });
       await env.DB.batch([wrote(env, me, id, `finished a cut of "${titleOf(e.data)}"`), bump(env)]);
+      await endTurn(env, me, e.id, "cut", { what: "Put the cut together", ref: id, by: a.done_by });
       return `Saved the cut [id ${id}]. It is on the Watch tab for everyone to approve. ${SEE}`;
     },
   },
@@ -454,7 +457,7 @@ const TOOLS: Record<string, Tool> = {
   },
   save_script: {
     title: "Write a script", description: "Adds scenes to an episode's script. By default they go after what is there. replace: true puts the old lines in the trash and starts over, so ask first.", write: true, need: ["episode_id", "scenes"],
-    props: { episode_id: S("Episode id"), replace: { type: "boolean", description: "Start the script over (old lines go to the trash)" }, scenes: { type: "array", maxItems: 80, items: { type: "object", required: ["title", "lines"], properties: { title: S("Scene title"), lines: { type: "array", maxItems: 200, items: { type: "object", required: ["kind"], properties: { kind: S("say: someone talks. do: what we see. pause: a quiet beat", { enum: ["say", "do", "pause"] }), who: S("Character name, for say"), text: S("The words, or what we see"), how: S("How they say it, for say (optional)"), seconds: { type: "number", description: "For pause" } } } } } } } },
+    props: { episode_id: S("Episode id"), replace: { type: "boolean", description: "Start the script over (old lines go to the trash)" }, scenes: { type: "array", maxItems: 80, items: { type: "object", required: ["title", "lines"], properties: { title: S("Scene title"), lines: { type: "array", maxItems: 200, items: { type: "object", required: ["kind"], properties: { kind: S("say: someone talks. do: what we see. pause: a quiet beat", { enum: ["say", "do", "pause"] }), who: S("Character name, for say"), text: S("The words, or what we see"), how: S("How they say it, for say (optional)"), seconds: { type: "number", description: "For pause" } } } } } } }, done_by: OWN },
     async run(env, me, a) {
       const e = await need(env, a.episode_id, "episode"), old = (await rows(env, "episode_id = ? AND kind = 'line'", e.id)).sort(byOrd);
       if (!old.length && e.data.script && !e.data.split && a.replace !== true) throw new Fail(409, "This episode has an older script that is not sorted yet. Open its Script tab in the Workhouse once, then try again.");
@@ -475,12 +478,13 @@ const TOOLS: Record<string, Tool> = {
       await bulk(env, me.email, { episode_id: e.id, add, trash: a.replace === true ? old.map((l) => l.id) : [], quiet: true });
       if (e.data.script && !e.data.split) await save(env, me.email, await getDoc(env, e.id), { set: { split: true } });
       await env.DB.batch([wrote(env, me, e.id, `${a.replace === true && old.length ? "started over" : "added to"} the script of "${titleOf(e.data)}"`), bump(env)]);
+      await endTurn(env, me, e.id, "script", { what: `Wrote the script: ${add.filter((x) => x.data.t !== "scene").length} lines in ${add.filter((x) => x.data.t === "scene").length} scenes`, by: a.done_by });
       return `Saved ${add.length} lines to the script of ${head(e)}. ${SEE}`;
     },
   },
   save_shots: {
     title: "Add storyboard shots", description: "Adds shots to the end of an episode's storyboard, each with what we see, the line, seconds, who is in it and the image or video prompt. replace: true puts the old shots in the trash first, so ask before using it.", write: true, need: ["episode_id", "shots"],
-    props: { episode_id: S("Episode id"), replace: { type: "boolean", description: "Start the storyboard over (old shots go to the trash)" }, shots: { type: "array", maxItems: 100, items: { type: "object", required: ["what"], properties: { what: S("What we see"), line: S("The line that is spoken (optional)"), seconds: { type: "number", description: "How long" }, prompt: S("Prompt for the picture or clip (optional)"), cast: { type: "array", items: { type: "string" }, maxItems: 12, description: "Names of the characters in this shot, spelled like their Workhouse page" }, place: S("Where it is, the same words every time, such as the kitchen"), setup: S("A short name for the framing, the same words for every shot that keeps that framing in that place, so they share one start picture") } } } },
+    props: { episode_id: S("Episode id"), replace: { type: "boolean", description: "Start the storyboard over (old shots go to the trash)" }, shots: { type: "array", maxItems: 100, items: { type: "object", required: ["what"], properties: { what: S("What we see"), line: S("The line that is spoken (optional)"), seconds: { type: "number", description: "How long" }, prompt: S("Prompt for the picture or clip (optional)"), cast: { type: "array", items: { type: "string" }, maxItems: 12, description: "Names of the characters in this shot, spelled like their Workhouse page" }, place: S("Where it is, the same words every time, such as the kitchen"), setup: S("A short name for the framing, the same words for every shot that keeps that framing in that place, so they share one start picture") } } }, done_by: OWN },
     async run(env, me, a) {
       const e = await need(env, a.episode_id, "episode"), old = await rows(env, "episode_id = ? AND kind = 'shot'", e.id);
       let ord = a.replace === true ? 0 : Math.max(0, ...old.map((l) => Number(l.data.ord) || 0));
@@ -489,18 +493,20 @@ const TOOLS: Record<string, Tool> = {
       if (a.replace === true && old.length) await env.DB.prepare("UPDATE work_docs SET deleted = 1, updated_by = ?, updated_at = ? WHERE episode_id = ? AND kind = 'shot' AND deleted = 0").bind(me.email, now(), e.id).run();
       for (let i = 0; i < list.length; i += 25) await env.DB.batch(list.slice(i, i + 25).map((data) => insert(env, me.email, { id: newId(), kind: "shot", show_id: e.show_id, episode_id: e.id, deleted: 0, data })));
       await env.DB.batch([wrote(env, me, e.id, `added ${list.length} shot${list.length === 1 ? "" : "s"} to "${titleOf(e.data)}"`), bump(env)]);
+      await endTurn(env, me, e.id, "board", { what: `Drew the storyboard: ${list.length} shot${list.length === 1 ? "" : "s"}`, by: a.done_by });
       return `Added ${list.length} shots to the storyboard of ${head(e)}. ${SEE}`;
     },
   },
   save_wireframe: {
     title: "Save a wireframe episode", description: "Saves the wireframe text of an episode, which then plays on its Wireframe tab. Read wireframe_guide first. The version before is kept.", write: true, need: ["episode_id", "script"],
-    props: { episode_id: S("Episode id"), script: S("The whole wireframe text") },
+    props: { episode_id: S("Episode id"), script: S("The whole wireframe text"), done_by: OWN },
     async run(env, me, a) {
       const e = await need(env, a.episode_id, "episode"), wire = String(a.script).replace(/\r/g, "").trim();
       if (wire.length > 120_000) throw new Fail(413, "That is too long. One part of an episode at a time.");
       if (!/^\s*#\s*\S/m.test(wire)) throw new Fail(400, "There are no scenes in that. A scene starts with a line like: # The park | fun | Everyone waits | fun");
       await save(env, me.email, await getDoc(env, e.id), { set: { wire } });
       await env.DB.batch([wrote(env, me, e.id, `${e.data.wire ? "changed" : "made"} the wireframe of "${titleOf(e.data)}"`), bump(env)]);
+      await endTurn(env, me, e.id, "wire", { what: `${e.data.wire ? "Changed" : "Made"} the rough cartoon`, by: a.done_by });
       return `Saved. It plays in the Workhouse on the Wireframe tab of this episode: ${(env.PORTAL_URL || "").replace(/\/+$/, "")}/workhouse/#episode-${e.id}/wire\nIf it shows a message instead of a picture, ask them to tell you what it says, fix that line and save again.`;
     },
   },

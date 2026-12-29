@@ -120,11 +120,11 @@
       S = d.same ? { ...S, ...d } : d;
       if (!d.same) for (const [id, x] of fresh) { if (doc(id)) { if (!made.has(id)) fresh.delete(id); } else S.docs.push(x); }
       stackMap = null; head();
-      if (!d.same) { if (first || force || (!typing() && !wirePlaying())) draw(); else stale = true; }
+      if (!d.same) { if (first || force || (!typing() && !wirePlaying() && !crewPlaying)) draw(); else stale = true; }
       fillThumbs();
     } finally { busy = false; }
   }
-  let stale = false, dragging = false, reading = null;
+  let stale = false, dragging = false, reading = null, crewPlaying = false;
   const fresh = new Map(), made = new Map(); // script lines typed here that the server may not have yet
   const typing = () => { const a = document.activeElement; return dragging || !!reading || !!document.querySelector("dialog[open]") || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) || [...document.querySelectorAll("video,audio")].some((v) => !v.paused); };
   const refresh = () => sync(true);
@@ -1023,7 +1023,7 @@
     const toSecs = () => btn("Watch it in Sections", () => $(".parts")?.scrollIntoView({ block: "start", behavior: "smooth" }), "wide");
     const stop = () => btn("Stop the clips", guard(async () => { await api(`doc/${e.id}/run`, { v: "stop" }); await sync(true); }), "wide");
     if (e.data.stage === "Done") return box("FINISHED", 1, h("p", { class: "lead" }, "This one is done."));
-    if (job) return box("CLAUDE IS ON IT", 1, h("p", { class: "lead" }, job.said || "Working on it"), at >= 4 && meter(), at === 4 && sofar(), h("p", { class: "sm muted" }, "You can close this. Home will say when there is something to look at."), at === 4 && mine && stop());
+    if (job) return box("CLAUDE IS ON IT", 1, crewNow(e), h("p", { class: "lead" }, job.said || "Working on it"), at >= 4 && meter(), at === 4 && sofar(), h("p", { class: "sm muted" }, "You can close this. Home will say when there is something to look at."), at === 4 && mine && stop());
     if (fix.length) return box("CHANGES ASKED", 0, h("p", { class: "lead" }, `${count(fix.length, "shot")} to make again, about ${costOf(e, fix)} credits. Nothing is made until you say OK.`),
       h("ul", { class: "sm fixes" }, fix.slice(0, 4).map((s) => h("li", {}, h("b", {}, `Shot ${l.indexOf(s) + 1}: `), s.data.redoWhy))), r && meter(),
       btn("OK the changes", () => fixSheet(e), "hot big"), btn("Take the changes back", guard(async () => { await api(`doc/${e.id}/part`, { shots: fix.map((s) => s.id), v: "" }); await sync(true); }), "wide"));
@@ -1119,6 +1119,118 @@
       h("form", { class: "stack", onsubmit: guard(async (ev) => { ev.preventDefault(); await api("start/save", { url: url.value.trim(), code: code.value.trim() }); code.value = ""; await sync(true); toast("It is on"); }) }, field("Fire URL", url), field("Token", code), h("p", { class: "sm muted" }, "The token can only start this one task. It is stored encrypted and never shown again. Use your own, never someone else's."), h("div", {}, h("button", { class: "btn hot" }, "Turn it on"))));
   }
 
+  // ---- The crew: the agents that make an episode, who is working right now, and what each one made ----
+  // What each one does is written here in plain words. The exact brief each one gets lives in the engine.
+  const CREW = [
+    { k: "script", n: "The script writer", step: "Step 1", c: "#7c3aed", does: "I write the script from the pitch: one lesson, short lines, and real pauses where a child can answer.", gets: "The pitch, the length you picked and the Good to know pages.", can: "Save the script. Nothing else.", by: "A checker reads it first. Then you do." },
+    { k: "board", n: "The storyboard artist", step: "Step 2", c: "#2447e0", does: "I turn the finished script into shots. Each one gets a full prompt, a place and a framing.", gets: "The finished script and the look guide.", can: "Save shots. I do not change the story or the lines.", by: "You, when you watch the rough cartoon." },
+    { k: "wire", n: "The rough cartoon maker", step: "Step 3", c: "#00796f", does: "I make the rough cartoon, so you can judge the story and the timing before any credits are spent.", gets: "The script and the storyboard.", can: "Save the rough cartoon.", by: "You, before you give your OK." },
+    { k: "place", n: "The set painter", step: "Step 5", c: "#2f8f5b", does: "I paint one empty picture of each place. Every clip there copies it.", gets: "The name of the place, the look and the style pictures.", can: "Make one picture, inside your limit.", by: "The checker." },
+    { k: "frame", n: "The picture maker", step: "Step 5", c: "#d3146a", does: "I make the start picture of a shot. How everyone looks is decided here, where a mistake is cheap.", gets: "The shot, the cast, the place picture and what went wrong before.", can: "Make one picture, inside your limit.", by: "The checker." },
+    { k: "clip", n: "The clip maker", step: "Step 5", c: "#e07a00", does: "I bring the start picture to life: what moves, who talks and the sounds.", gets: "The checked start picture and the shot.", can: "Make one clip, once, inside your limit.", by: "The checker." },
+    { k: "cut", n: "The editor", step: "Step 6", c: "#5b5bd6", does: "I join the clips in order, with the theme first. I make nothing new.", gets: "Every clip and the show's theme.", can: "Save the cut. I spend no credits.", by: "You, section by section." },
+    { k: "check", n: "The checker", step: "Every step", c: "#0b7a4b", does: "I judge what the others make. I never see the prompt and I never check my own work.", gets: "Only the finished script, picture or clip, and the cast pictures.", can: "Say good or bad, and why. I make nothing.", by: "You. My reasons are written down for you to read." },
+  ];
+  const CREW_IC = {
+    script: '<path d="M4 20l4-1L19 8l-3-3L5 16z"/><path d="M14 7l3 3"/>',
+    board: '<rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><rect x="13" y="13" width="8" height="7" rx="1.5"/>',
+    wire: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9l5 3-5 3z"/>',
+    place: '<path d="M3 20h18M5 20v-8l7-6 7 6v8"/><path d="M10 20v-5h4v5"/>',
+    frame: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-5 4 4 3-3 4 4"/>',
+    clip: '<rect x="3" y="9" width="18" height="11" rx="2"/><path d="M3 9l3-5 4 5 3-5 4 5 3-5"/>',
+    cut: '<circle cx="6" cy="7" r="2.5"/><circle cx="6" cy="17" r="2.5"/><path d="M8 8.5L20 18M8 15.5L20 6"/>',
+    check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/>',
+  };
+  const crew = (k) => CREW.find((r) => r.k === k);
+  const turns = () => S.turns || [];
+  const turnOn = (t) => t.status === "on" && S.now - t.at < 20 * 60e3;
+  const castFor = (k) => by("character").find((c) => c.data.agent === k);
+  let crewEp = "";
+  /** The face of one of the crew: the character who plays it, or a plain picture until one is picked. */
+  function crewFace(k, cls = "") {
+    const r = crew(k), c = castFor(k), p = c && charPic(c), el = h("span", { class: "cface " + cls, css: { "--c": r.c }, title: c ? `${r.n}, played by ${title(c)}` : r.n });
+    if (p) el.append(p); else { const s = h("span", { class: "ic", "aria-hidden": "true" }); s.innerHTML = `<svg viewBox="0 0 24 24">${CREW_IC[k]}</svg>`; el.append(s); }
+    return el;
+  }
+  const low = (s) => s.slice(0, 1).toLowerCase() + s.slice(1);
+  const DOING = { script: "Writing the script", board: "Drawing the storyboard", wire: "Making the rough cartoon", place: "Painting a place", frame: "Making a start picture", clip: "Making a clip", cut: "Putting the cut together", check: "Checking" };
+  const turnText = (t) => (t.role === "check" ? `${t.status === "bad" ? "Threw out" : "Passed"}: ${low(t.what || "the work")}` : t.status === "on" ? (t.what ? `Making ${low(t.what).replace(/^shot /, "the clip for shot ").replace(/^start picture/, "the start picture").replace(/^picture of/, "a picture of")}` : DOING[t.role]) : t.what || "Finished a job");
+  function turnRow(t, o = {}) {
+    const r = crew(t.role); if (!r) return null;
+    const e = doc(t.episode_id), f = doc(t.ref), on = turnOn(t), quiet = t.status === "on" && !on, bad = t.status === "bad";
+    const state = on ? ["on", "Working now"] : quiet ? ["", "Went quiet"] : t.role === "check" ? null : bad ? ["bad", "Thrown out"] : ["ok", f || ["script", "board", "wire"].includes(t.role) ? "Saved" : "Done"];
+    return h("div", { class: "turn" + (on ? " on" : "") },
+      o.face !== false && h("a", { href: "#crew-" + t.role, "aria-label": r.n }, crewFace(t.role, "sm")),
+      h("div", { class: "grow" },
+        h("div", { class: "row" }, h("strong", {}, o.who ? `${r.n}. ` : "", turnText(t)), state && h("span", { class: "tchip " + state[0] }, state[1]), t.own === 2 ? h("span", { class: "tchip ok", title: "The saved agent for this job did it, with its own locked tools" }, "Saved agent") : t.own === 1 ? h("span", { class: "tchip", title: "A separate agent, started just for this job, did it. It was not the saved one, so its tools were not locked" }, "A fresh agent") : t.own === 0 ? h("span", { class: "tchip bad", title: "The helper did this job itself and did not start a separate agent" }, "Done by the helper itself") : null),
+        t.why && h("p", { class: "sm why" }, t.role === "check" || bad ? "Why: " : "", t.why),
+        h("p", { class: "sm muted" }, o.ep !== false && e ? [h("a", { href: "#episode-" + e.id }, title(e)), ", "] : null, on ? `started ${ago(t.created_at)}` : ago(t.done_at || t.at), `, in ${t.email === S.me.email ? "your" : name(t.email) + "'s"} Claude`)),
+      f && h("button", { type: "button", class: "tpic", "aria-label": "Open " + title(f), onclick: () => openFile(f.id) }, pic(f) || icon("play")));
+  }
+  /** On an episode: who has it right now. */
+  function crewNow(e) {
+    const t = turns().find((x) => x.episode_id === e.id && turnOn(x)), r = t && crew(t.role);
+    return r ? h("a", { class: "crewnow", href: "#crew-" + r.k }, crewFace(r.k, "sm"), h("span", {}, h("strong", {}, r.n), " has it")) : null;
+  }
+  function castSheet(k) {
+    const r = crew(k), cur = castFor(k), s = doc(myShow()), list = by("character").filter((c) => !s || c.show_id === s.id || c.id === cur?.id).sort((a, b) => title(a).localeCompare(title(b)));
+    const set = guard(async (c) => {
+      m.close();
+      if (cur && cur.id !== c?.id) await api("doc/" + cur.id, { set: { agent: "" } });
+      if (c && c.id !== cur?.id) await api("doc/" + c.id, { set: { agent: k } });
+      await sync(true); toast(c ? `${title(c)} plays ${low(r.n)} now` : "Back to the plain picture");
+    });
+    const m = modal(`Who plays ${low(r.n)}?`, [h("p", { class: "muted" }, "Only the picture changes. The job stays the same."),
+      list.length ? h("div", { class: "castgrid" }, list.map((c) => h("button", { type: "button", class: "castpick" + (cur?.id === c.id ? " on" : ""), onclick: () => set(c) }, h("span", { class: "cface" }, charPic(c) || title(c).slice(0, 1)), h("strong", {}, title(c)), c.data.agent && c.data.agent !== k && crew(c.data.agent) ? h("span", { class: "sm muted" }, `Plays ${low(crew(c.data.agent).n)} now`) : null))) : h("p", {}, "This show has no characters yet. Add some on the Cast page."),
+      cur && h("div", { class: "row" }, btn("Use the plain picture", () => set(null), "small"))]);
+  }
+  /** One episode from the first job to the last, with a button that plays it back. */
+  function crewStory() {
+    const eps = [...new Set(turns().map((t) => t.episode_id))].map(doc).filter((e) => e && e.kind === "episode");
+    if (!eps.length) return null;
+    const e = eps.find((x) => x.id === crewEp) || eps[0], list = turns().filter((t) => t.episode_id === e.id).reverse();
+    const box = h("div", { class: "turns" }, list.map((t) => turnRow(t, { who: true, ep: false })));
+    const sel = eps.length > 1 ? pick("Episode", eps.map((x) => [x.id, title(x)]), e.id) : null;
+    if (sel) sel.onchange = () => { crewEp = sel.value; draw(); };
+    const play = btn([icon("play"), "Play it back"], () => {
+      const rows = [...box.children]; if (crewPlaying || rows.length < 2) return;
+      if (matchMedia("(prefers-reduced-motion: reduce)").matches) return toast("It is all here, first job at the top.");
+      crewPlaying = true; rows.forEach((x) => x.classList.add("wait")); let i = 0;
+      const step = () => {
+        if (!box.isConnected || i >= rows.length) { crewPlaying = false; rows.forEach((x) => x.classList.remove("wait")); if (stale) draw(); return; }
+        rows[i].classList.remove("wait"); rows[i].classList.add("pop"); rows[i].scrollIntoView({ block: "nearest", behavior: "smooth" }); i++; setTimeout(step, 800);
+      };
+      step();
+    }, "small");
+    return sect("How an episode got made", null, h("div", { class: "row storybar" }, sel || h("a", { href: "#episode-" + e.id }, title(e)), list.length > 1 && play, h("span", { class: "muted sm" }, "First job at the top.")), box);
+  }
+  function crewPage(k) {
+    const r = k && crew(k);
+    if (k && !r) return null;
+    if (r) {
+      const mine = turns().filter((t) => t.role === k), on = mine.find(turnOn), c = castFor(k), done = mine.filter((t) => t.status !== "on"), own = done.filter((t) => t.own === 2).length, apart = done.filter((t) => t.own === 1).length, said = done.filter((t) => t.own !== null && t.own !== undefined).length;
+      const line = (label, text) => h("div", { class: "line" }, h("strong", {}, label), h("p", {}, text));
+      return [h("div", { class: "top" }, crumb("crew", "The crew"), h("div", { class: "crewhead" }, crewFace(k, "big" + (on ? " on" : "")), h("div", { class: "grow" }, h("p", { class: "steptag" }, r.step), h("h1", {}, r.n), h("div", { class: "row" }, h("span", { class: "muted" }, c ? `Played by ${title(c)}` : "No character plays this one yet"), btn(c ? "Change" : "Pick a character", () => castSheet(k), "small"))))),
+        on && h("div", { class: "box crewon" }, h("strong", {}, turnText(on)), h("p", { class: "sm muted" }, doc(on.episode_id) ? [h("a", { href: "#episode-" + on.episode_id }, title(doc(on.episode_id))), ", "] : null, `started ${ago(on.created_at)}`)),
+        h("div", { class: "narrow stack" }, h("div", { class: "box" }, h("p", { class: "lead" }, r.does), line("What I am given", r.gets), line("What I can do", r.can), line("Who checks my work", r.by)),
+          h("p", { class: "sm muted" }, k === "check" ? "A fresh Claude is started for each thing to judge. It is never the one that made it." : "A fresh Claude is started for each job, with only these instructions. It stops when the job is done.", said ? ` Of ${count(said, "job")}: ${own} by the saved agent, ${apart} by a fresh agent, ${said - own - apart} by the helper itself.` : "")),
+        sect(k === "check" ? "What I judged" : "What I made", done.length ? h("span", { class: "muted sm" }, count(done.length, "job")) : null, done.length ? h("div", { class: "turns" }, done.slice(0, 80).map((t) => turnRow(t, { face: false }))) : h("p", { class: "muted pad8" }, "No jobs yet. The first one will show up here while it happens."))];
+    }
+    const live = turns().filter(turnOn), stepNo = (r) => r.step;
+    const card = (r) => {
+      const mine = turns().filter((t) => t.role === r.k), on = mine.find(turnOn), last = mine.find((t) => t.status !== "on"), e = on && doc(on.episode_id), c = castFor(r.k);
+      return h("a", { class: "crewcard" + (on ? " on" : ""), href: "#crew-" + r.k }, h("span", { class: "steptag" }, stepNo(r)), crewFace(r.k, "big" + (on ? " on" : "")), h("strong", {}, r.n), c ? h("span", { class: "sm muted" }, `Played by ${title(c)}`) : null, h("p", { class: "sm" }, r.does.replace(/^I /, "").replace(/^./, (x) => x.toUpperCase())),
+        h("span", { class: "cstate" + (on ? " on" : "") }, on ? `Working now${e ? " on " + title(e) : ""}` : last ? `Last job ${ago(last.done_at || last.at)}` : "No jobs yet"));
+    };
+    const you = h("div", { class: "crewcard you" }, h("span", { class: "steptag" }, "Step 4"), face(S.me.email, "big"), h("strong", {}, "You"), h("p", { class: "sm" }, "Watch the rough cartoon, give your OK and set the spending limit. Nothing is paid for before this."), h("span", { class: "cstate" }, "Only a person can do this"));
+    const line = CREW.filter((r) => r.k !== "check");
+    return [h("h1", {}, "The crew"),
+      h("p", { class: "lead narrow" }, "Eight helpers take an episode from a pitch to a finished video. Each one is a fresh Claude with one job and only its own instructions. They run in your own Claude, on your own plan, and stop when the job is done."),
+      live.length ? h("div", { class: "turns" }, live.map((t) => turnRow(t, { who: true }))) : null,
+      h("div", { class: "crewgrid" }, line.slice(0, 3).map(card), you, line.slice(3).map(card), card(crew("check"))),
+      crewStory() || h("p", { class: "muted pad8" }, "Nobody has had a job yet. When Claude works on an episode, each job shows up here while it happens.")];
+  }
+
   const pages = {
     pick: pickPage,
     home() {
@@ -1163,7 +1275,7 @@
       const link = (hash, ic, t, sub) => h("a", { class: "rowlink", href: "#" + hash }, inner(ic, t, sub)), act = (fn, ic, t, sub) => h("button", { type: "button", class: "rowlink", onclick: fn }, inner(ic, t, sub));
       return [h("h1", {}, "More"),
         sect(s ? title(s) : "All shows", null, h("div", { class: "rows" }, link(base + "/files", "file", "Files", count(files(inn).length, "file")), link(base + "/prompts", "prompt", "Prompts", "Ones that worked"), s && link(base + "/about", "shows", "About this show", "Its name, cover and rules"))),
-        sect("Everyone", null, h("div", { class: "rows" }, link("chat", "chat", "Chat", fresh ? `${fresh} new` : "For anything not about one episode"), link("todo", "todo", "To-dos", todo ? `${todo} open` : "All clear"), link("know", "book", "Good to know", "What we've learned"))),
+        sect("Everyone", null, h("div", { class: "rows" }, link("chat", "chat", "Chat", fresh ? `${fresh} new` : "For anything not about one episode"), link("todo", "todo", "To-dos", todo ? `${todo} open` : "All clear"), link("know", "book", "Good to know", "What we've learned"), link("crew", "star", "The crew", turns().some(turnOn) ? "Working now" : "Who does what, and what they made"))),
         sect("Add", null, h("div", { class: "rows" }, act(() => upload(ctx()), "up", "Upload files", "Videos, pictures, songs"), act(addMenu, "plus", "Add something else", "An episode, a character, a prompt, a show"))),
         sect("Shows", null, h("div", { class: "cards trio" }, by("show").map(showCard), newShow())),
         sect("Settings", null, h("div", { class: "rows" }, link("people", "star", "People and settings", "Who's in, your Claude, trash and backups"))),
@@ -1891,6 +2003,7 @@
     { const d0 = doc(r.id), sid = d0?.kind === "show" ? d0.id : d0?.show_id; if (sid && doc(sid)?.kind === "show" && ls.get("show") !== "all") ls.set("show", sid); }
     if (r.key === "file") { const f = doc(r.id); out = showPage(doc(f?.show_id), "files"); if (hash !== lastHash) setTimeout(() => openFile(r.id), 0); }
     else if (r.key === "show") out = r.id === "all" ? showPage(null, r.tab) : doc(r.id)?.kind === "show" ? showPage(doc(r.id), r.tab) : null;
+    else if (r.key === "crew") out = crewPage(r.id);
     else if (r.id) { const d = doc(r.id); out = d?.kind === r.key ? { episode: episodePage, character: characterPage, guide: guidePage }[r.key]?.(d, r.tab) : null; }
     else out = (pages[r.key] || pages.home)();
     if (!out) out = [none("home", "That was moved to the trash or does not exist."), h("div", { class: "row mid" }, btn("Go home", () => go("home")))];

@@ -13,7 +13,7 @@ Client review portal for Genvyd. Separate from the marketing site (`genvyd-websi
   token, so only the Worker can read it. The Worker proxies media with Range support.
 - `public/`: plain HTML, CSS, JS. No build step. Hash routing.
 - `migrations/`: D1 schema. `npm run deploy` applies migrations then deploys.
-  0002 campaigns, 0003 item_tags, 0004 notify_state, 0005 files/views/email_alerts, 0006 members.welcomed_at, 0007 hidden, 0008 copy_items/copy_campaigns, 0009 rebuilds item_status to allow the 'rejected' (No) status, 0010 copy_items.ad_path/source + copy_imports, 0011 file_ids/file_renames + comments.parent_id, 0012 copy_items.card, 0013 campaign_summaries + campaign_events (append only), 0014 campaign_summaries.covered, 0015 results_views, 0016 invoices + portal_settings, 0017 invoices.stripe_* + stripe_state, 0018 files.held/released_at/released_by, 0019 to 0024 Workhouse. All keep existing data.
+  0002 campaigns, 0003 item_tags, 0004 notify_state, 0005 files/views/email_alerts, 0006 members.welcomed_at, 0007 hidden, 0008 copy_items/copy_campaigns, 0009 rebuilds item_status to allow the 'rejected' (No) status, 0010 copy_items.ad_path/source + copy_imports, 0011 file_ids/file_renames + comments.parent_id, 0012 copy_items.card, 0013 campaign_summaries + campaign_events (append only), 0014 campaign_summaries.covered, 0015 results_views, 0016 invoices + portal_settings, 0017 invoices.stripe_* + stripe_state, 0018 files.held/released_at/released_by, 0019 to 0025 Workhouse. All keep existing data.
 
 ## Roles
 
@@ -551,6 +551,13 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   picture (`setupOf()`, `setupPic()`; the picture's file carries `setup`), so `next_step` hands the second shot the same picture for free and the estimates count one picture
   per setup (`framesLeft()`). A change a person asked for always gets a picture of its own. Theme: the editor's job starts with the show's theme when there is one
   (`themeOf()`: a file saved as an intro, or the finished video of an intro episode in that show), so it is made once.
+- The crew (`#crew`, `crewPage()`; migration 0025 `work_turns`): the eight agents of the engine as cards (`CREW` on the page, `ROLES` in engine.ts), who is working now, and what
+  each one made. `work_turns` is a diary only: `takeTurn()` writes a row when `next_step` hands out a job or `start_take` starts a try, `endTurn()` closes it when the work is
+  saved (`save_script`, `save_shots`, `save_wireframe`, `save_cut`, `finish_take`, which also writes the checker's own line with the reason). Nothing reads it to decide anything
+  and a failed write never stops a job. `own` says who really did it, as Claude reports with `done_by` / `checked_by`: 2 the saved agent (`SAVED` names: script-writer,
+  storyboard-artist, wireframe-maker, set-painter, picture-maker, clip-maker, editor, checker; agent files with locked tools, kept in a person's Claude, not in this repo),
+  1 another fresh agent, 0 the helper itself. A character plays an agent when its `data.agent` is the role key (`castSheet()`; only the picture changes). "How an episode got
+  made" plays the diary back (`crewStory()`; the page does not redraw while it plays, `crewPlaying`). `crewNow()` shows who has it on the episode panel.
 - Start here (`src/start.ts`, migration 0024): a button runs the person's own Claude in the background. Each person saves one task in their Claude account
   with an API trigger and puts its Fire URL and token in People and settings (`startBox()`). `POST start/go` writes the request to `work_jobs`, then calls that URL;
   the task reads it back with the connector's `next_request` and says how it goes with `report` (`jobBar()` shows it). The token is AES-GCM encrypted with a key made
