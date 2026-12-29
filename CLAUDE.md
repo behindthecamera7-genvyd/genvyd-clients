@@ -565,6 +565,10 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   look on the episode (`POST doc/:id/look` {v: yes / no, why}; `lookBy`, `lookAt`, `lookWhy`, `lookAskBy`, `lookAskAt`, `lookPicAt` are server only). Shots without them go on.
   A change asked for means a new picture inside the same limit. After the yes, the designer saves them as a Higgsfield element (`save_character` with `character_id` and
   `element`, or `none`; `elementBy` is whose Higgsfield it is in) and picture and clip jobs reference it. Characters people made themselves are never held back.
+  Every episode page has "Characters in this episode" (`castBox()`, `castIn()`): everyone who talks in the script or stands in a shot, with what Claude will use for each
+  (a Higgsfield element in whose account, their picture, or nothing), names with no page first (Add a page, Not a character = `data.notCast`). On an approved episode a person can
+  ask for the designer there (`POST doc/:id/cast` {v: go / ""}; `castAskBy`, `castAskAt` are server only): only then does `next_step` hand out the pages job on an approved plan,
+  and the pictures stay inside the limit that is already approved. "A and B" in a script or cast name counts as two people.
   The checker's bar (`BAR`): bad only for what a viewer would notice; small background things are notes, passed on through `finish_take` `why` on a good try.
 - Start here (`src/start.ts`, migration 0024): a button runs the person's own Claude in the background. Each person saves one task in their Claude account
   with an API trigger and puts its Fire URL and token in People and settings (`startBox()`). `POST start/go` writes the request to `work_jobs`, then calls that URL;

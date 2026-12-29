@@ -11,7 +11,7 @@
  */
 
 import { connectPage } from "./connect";
-import { approveRun, markLook, markShots, markStale } from "./engine";
+import { approveRun, askCast, markLook, markShots, markStale } from "./engine";
 import { canStart, recentJobs, startRoute } from "./start";
 
 export type WorkEnv = {
@@ -60,7 +60,7 @@ export const LABEL: Record<string, string> = { show: "show", episode: "episode",
 /** Fields whose old wording is kept, so nobody's writing is ever lost. */
 const KEEP = ["script", "pitch", "prompt", "text", "about", "wire"];
 /** Set by the server only. */
-const LOCKED = ["path", "parts", "size", "mime", "thumb", "yes", "no", "maker", "makerAt", "keep", "tweak", "toss", "run", "okFile", "okBy", "okAt", "redoWhy", "redoBy", "redoAt", "newIn", "lookBy", "lookAt", "lookWhy", "lookAskBy", "lookAskAt", "lookPicAt"];
+const LOCKED = ["path", "parts", "size", "mime", "thumb", "yes", "no", "maker", "makerAt", "keep", "tweak", "toss", "run", "okFile", "okBy", "okAt", "redoWhy", "redoBy", "redoAt", "newIn", "lookBy", "lookAt", "lookWhy", "lookAskBy", "lookAskAt", "lookPicAt", "castAskBy", "castAskAt"];
 /** "I'm making this" lasts two days, so a forgotten one does not block the other person. */
 export const CLAIM_FOR = 2 * 24 * 3600_000;
 const IMPORT_HOSTS = ["d8j0ntlcm91z4.cloudfront.net", "d2ol7oe51mr4n9.cloudfront.net"];
@@ -338,6 +338,7 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
     if (act === "run") return json(await approveRun(env, me, d, b));
     if (act === "part") return json(await markShots(env, me, d, b));
     if (act === "look") return json(await markLook(env, me, d, b));
+    if (act === "cast") return json(await askCast(env, me, d, b));
     if (act === "claim") return json(await claim(env, me, d, b.on !== false));
     if (act === "vote") {
       const has = await env.DB.prepare("SELECT 1 FROM work_votes WHERE doc_id = ? AND email = ?").bind(d.id, email).first();

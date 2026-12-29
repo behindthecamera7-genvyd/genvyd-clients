@@ -1084,6 +1084,7 @@
     t.focus();
   }
   // Everyone in an episode: who talks in the script and who stands in a shot, with what Claude will use for each.
+  const CHARPIC = 2;
   const NOT_CAST = new Set(["all", "everyone", "everybody", "kids", "someone", "narrator", "both", "voice", "crowd"]);
   const nice = (n) => { const s = String(n).trim(); return s === s.toUpperCase() ? s.toLowerCase().replace(/(^|[\s-])[a-z]/g, (m) => m.toUpperCase()) : s; };
   function castIn(e) {
@@ -1117,7 +1118,10 @@
       h("span", { class: "row" }, btn("Add a page", () => add("character", { show_id: e.show_id, data: { name: x.name } }), "small hot"), btn("Not a character", guard(async () => { await api("doc/" + e.id, { set: { notCast: [...new Set([...(Array.isArray(e.data.notCast) ? e.data.notCast : []), x.name])] } }); await sync(true); }), "small"))));
     const n = fresh.length + rest.length + odd.length, any = [...fresh, ...rest.map((x) => x.c)].some((c) => c.data.element);
     return h("section", { class: "stack castsec" }, h("div", { class: "row end" }, h("h2", {}, "Characters in this episode"), h("span", { class: "muted sm" }, wait ? `${count(wait, "look")} to approve` : odd.length ? `${odd.length} with no page` : count(n, "character"))),
-      odd.length ? h("p", { class: "sm castwarn" }, `${odd.length === 1 ? `${odd[0].name} has` : `${odd.length} names have`} no character page. With nothing to go by, Claude draws them differently in every shot. Add a page with a picture before making clips.`) : null,
+      odd.length ? h("div", { class: "castwarn stack" }, h("p", { class: "sm" }, `${odd.length === 1 ? `${odd[0].name} has` : `${odd.length} names have`} no character page. With nothing to go by, Claude draws them differently in every shot.`),
+        !e.data.run ? h("p", { class: "sm muted" }, "The character designer gives them a page the next time Claude works on this episode. Or add one yourself.")
+        : e.data.castAskAt ? h("div", { class: "row" }, h("p", { class: "sm grow" }, `${name(e.data.castAskBy)} asked Claude to make them. The character designer goes first the next time Claude runs on this episode. The pages are free. Each picture is about ${CHARPIC} credits inside the limit that is already approved, and shots with them wait for a Looks good here.`), btn("Never mind", guard(async () => { await api(`doc/${e.id}/cast`, { v: "" }); await sync(true); }), "small"))
+        : h("div", { class: "row" }, h("p", { class: "sm grow" }, `This plan is already approved, so Claude does not add them by itself. The pages are free. Each picture is about ${CHARPIC} credits inside the limit that is already approved, and you approve each look before any shot with them is made.`), btn("Have Claude make them", guard(async () => { await api(`doc/${e.id}/cast`, { v: "go" }); await sync(true); toast("The character designer goes first the next time Claude runs on this episode."); }), "small hot"))) : null,
       rich, odd.length ? h("div", { class: "epcast" }, odd.map(stray)) : null, rest.length ? h("div", { class: "epcast" }, rest.map(chip)) : null,
       any ? h("p", { class: "sm muted" }, "A character saved in Higgsfield only works in the account that made it. In anyone else's, Claude uses the character's picture.") : null);
   }
