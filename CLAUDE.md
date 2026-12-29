@@ -569,6 +569,9 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   (a Higgsfield element in whose account, their picture, or nothing), names with no page first (Add a page, Not a character = `data.notCast`). On an approved episode a person can
   ask for the designer there (`POST doc/:id/cast` {v: go / ""}; `castAskBy`, `castAskAt` are server only): only then does `next_step` hand out the pages job on an approved plan,
   and the pictures stay inside the limit that is already approved. "A and B" in a script or cast name counts as two people.
+  A page in the trash: `state` sends `gone` (trashed character pages by id, name and other names only). A name in an episode that matches one shows "Their page is in the trash"
+  with Bring the page back (`goneChar()`; a script line whose `who` points at a trashed page counts by its `by` name), and `next_step` waits for a person instead of making a second page.
+  `GET trash` lists everything else before script lines.
   Other names: `data.aka` on a character ("Also called", commas) counts wherever a name is matched (`isChar()` in engine.ts, `isNamed()` on the page): script lines, a shot's `cast`,
   the new-character check. Elements for each person: a Higgsfield element only works in the account that made it, so `data.els` is a map of email to element id and `data.elsNo`
   marks who could not make one (both server only, written by `save_character` with `character_id` and `element`; `elOf()`; the old `element` / `elementBy` still read). In step 5,

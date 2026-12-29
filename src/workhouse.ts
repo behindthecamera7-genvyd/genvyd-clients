@@ -196,7 +196,8 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
   if (seg[0] === "state" && GET) return state(env, url, me, admin);
   if (seg[0] === "media" && GET) return media(req, env, url, seg[1] || "");
   if (seg[0] === "trash" && GET) {
-    const r = await env.DB.prepare("SELECT * FROM work_docs WHERE deleted = 1 ORDER BY updated_at DESC LIMIT 100").all<Doc>();
+    // Script lines pile up fast, so everything else comes first.
+    const r = await env.DB.prepare("SELECT * FROM work_docs WHERE deleted = 1 ORDER BY (kind = 'line'), updated_at DESC LIMIT 100").all<Doc>();
     return json({ docs: r.results.map(view) });
   }
   if (seg[0] === "versions" && GET) {
@@ -507,7 +508,7 @@ async function state(env: WorkEnv, url: URL, me: Member, admin: boolean): Promis
   const rev = (revR.results[0] as { n: number }).n;
   const base = { rev, now: now(), me: { email: me.email, name: me.name, alerts: !!me.alerts, admin, view: me.view || "" }, mail: !!(env.CLIENT_NOTIFY_FROM && env.RESEND_API_KEY), members: memR.results };
   if (rev === known) return json({ ...base, same: true });
-  const [docs, comments, votes, logs, takes, jobs, start, turns] = await env.DB.batch([
+  const [docs, comments, votes, logs, takes, jobs, start, turns, lost] = await env.DB.batch([
     // "left" turns are jobs nobody came back to: not worth showing.
     env.DB.prepare("SELECT * FROM work_docs WHERE deleted = 0 ORDER BY created_at"),
     env.DB.prepare("SELECT * FROM (SELECT * FROM work_comments ORDER BY id DESC LIMIT 3000) ORDER BY id"),
@@ -517,9 +518,12 @@ async function state(env: WorkEnv, url: URL, me: Member, admin: boolean): Promis
     recentJobs(env),
     canStart(env, me.email),
     env.DB.prepare("SELECT * FROM work_turns WHERE status != 'left' ORDER BY created_at DESC LIMIT 600"),
+    // Character pages in the trash, by name only: an episode that still uses one can offer to bring it back.
+    env.DB.prepare("SELECT id, show_id, data, updated_by, updated_at FROM work_docs WHERE deleted = 1 AND kind = 'character' ORDER BY updated_at DESC LIMIT 80"),
   ]);
+  const gone = (lost.results as Doc[]).map((d) => { const x = JSON.parse(d.data) as Data; return { id: d.id, show_id: d.show_id, title: titleOf(x), aka: str(x.aka, 300), by: d.updated_by, at: d.updated_at }; });
   const all = (docs.results as Doc[]).map(view); markStale(all);
-  return json({ ...base, docs: all.filter((d) => d.kind !== "note" || d.created_by === me.email || d.data.to === me.email), comments: comments.results, votes: votes.results, log: logs.results, takes: takes.results, jobs: jobs.results, start: !!start.results.length, turns: turns.results });
+  return json({ ...base, docs: all.filter((d) => d.kind !== "note" || d.created_by === me.email || d.data.to === me.email), comments: comments.results, votes: votes.results, log: logs.results, takes: takes.results, jobs: jobs.results, start: !!start.results.length, turns: turns.results, gone });
 }
 
 /** "Check this out": a note to one person, with the thing it is about. It waits at the top of their Workhouse until they open it. */
