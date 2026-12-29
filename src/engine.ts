@@ -322,7 +322,7 @@ export async function charLook(env: WorkEnv, me: Member, d: Doc, b: Data): Promi
     // The old wording of the look is kept, like any other change to it.
     if (words && c.data.prompt && words !== c.data.prompt) stmts.push(env.DB.prepare("INSERT INTO work_versions (doc_id, field, value, email, created_at) VALUES (?1, 'prompt', ?2, ?3, ?4)").bind(d.id, String(c.data.prompt), me.email, t));
     // Every saved Higgsfield character was made from the old picture, so each person's Claude saves a new one before their next shot.
-    stmts.push(up(`json_remove(json_set(data, '$.cover', ?4, '$.lookWas', ?5${words ? ", '$.prompt', ?6" : ""}), '$.lookNew', '$.lookNewPrompt', '$.lookNewBy', '$.lookNewAt', '$.fixAsk', '$.fixAskBy', '$.fixAskAt', '$.els', '$.elsNo', '$.element', '$.elementBy')`, f, String(c.data.cover || ""), ...(words ? [words] : [])), log(env, me.email, d.id, `picked the new look of ${name}`), bump(env));
+    stmts.push(up(`json_remove(json_set(data, '$.cover', ?4, '$.lookWas', ?5${words ? ", '$.prompt', ?6" : ""}), '$.lookNew', '$.lookNewPrompt', '$.lookNewBy', '$.lookNewAt', '$.fixAsk', '$.fixAskBy', '$.fixAskAt', '$.els', '$.elsNo', '$.element', '$.elementBy', '$.sheet')`, f, String(c.data.cover || ""), ...(words ? [words] : [])), log(env, me.email, d.id, `picked the new look of ${name}`), bump(env));
     await env.DB.batch(stmts);
   } else if (v === "again") {
     if (!c.data.lookNew) throw new Fail(409, "There is no new look to answer.");
@@ -330,7 +330,17 @@ export async function charLook(env: WorkEnv, me: Member, d: Doc, b: Data): Promi
     await env.DB.batch([up("json_remove(json_set(data, '$.fixAsk', ?4, '$.fixAskBy', ?1, '$.fixAskAt', ?2), '$.lookNew', '$.lookNewPrompt', '$.lookNewBy', '$.lookNewAt')", note), log(env, me.email, d.id, `asked for another try at how ${name} looks: ${note}`), bump(env)]);
   } else if (v === "keep") {
     await env.DB.batch([up("json_remove(data, '$.lookNew', '$.lookNewPrompt', '$.lookNewBy', '$.lookNewAt', '$.fixAsk', '$.fixAskBy', '$.fixAskAt')"), log(env, me.email, d.id, `kept the look of ${name} as it was`), bump(env)]);
-  } else throw new Fail(400, "Say lock, unlock, ask, use, again or keep.");
+  } else if (v === "own") {
+    // A picture a person made themselves becomes the main picture. Same as picking a new look: saved characters in Higgsfield and the four angles were made from the old one.
+    if (c.data.lockAt) throw new Fail(409, `${name}'s look is locked. Unlock it first.`);
+    const f = await getDoc(env, str(b.file, 48)).catch(() => null), fd = f ? (JSON.parse(f.data) as Data) : {};
+    if (!f || f.kind !== "file" || f.deleted !== 0 || !String(fd.mime || "").startsWith("image/")) throw new Fail(400, "Pick a picture.");
+    if (f.id === c.data.cover) return { ok: true };
+    await env.DB.batch([
+      env.DB.prepare("UPDATE work_docs SET data = json_set(data, '$.character', ?1, '$.type', 'character'), show_id = COALESCE(show_id, ?2) WHERE id = ?3 AND COALESCE(json_extract(data, '$.character'), '') = ''").bind(d.id, c.show_id, f.id),
+      up("json_remove(json_set(data, '$.cover', ?4, '$.lookWas', ?5), '$.lookNew', '$.lookNewPrompt', '$.lookNewBy', '$.lookNewAt', '$.fixAsk', '$.fixAskBy', '$.fixAskAt', '$.els', '$.elsNo', '$.element', '$.elementBy', '$.sheet')", f.id, String(c.data.cover || "")),
+      log(env, me.email, d.id, `gave ${name} a new main picture`), bump(env)]);
+  } else throw new Fail(400, "Say lock, unlock, ask, use, again, keep or own.");
   return { ok: true };
 }
 /** A new picture of a character that a person asked to change. It waits on the character's page next to the old one, and nothing uses it until a person picks it. */
@@ -342,6 +352,16 @@ export async function saveNewLook(env: WorkEnv, me: Member, c: View, a: Data): P
   await importFile(env, me.email, { id, url: a.new_look, name: `${name}, new look`, show_id: c.show_id, quiet: true, data: { type: "character", character: c.id, title: `${name}, new look`, prompt: str(a.prompt, 20_000), model: str(a.model, 200), lookTry: true } });
   await env.DB.batch([env.DB.prepare("UPDATE work_docs SET data = json_set(data, '$.lookNew', ?1, '$.lookNewPrompt', ?2, '$.lookNewBy', ?3, '$.lookNewAt', ?4), updated_at = ?4 WHERE id = ?5").bind(id, str(a.prompt, 20_000), me.email, t, c.id), log(env, me.email, c.id, `made a new look for ${name} to check`), bump(env)]);
   return `Saved. The new picture waits on ${name}'s page next to the old one. Nothing uses it until a person picks it there: Use the new one, Try again, or Keep the old one. Tell the person it is ready to look at.`;
+}
+/** The four angles of a character in one wide picture (front, three-quarter, side, back), made by Claude from the main picture. */
+export async function saveSheet(env: WorkEnv, me: Member, c: View, a: Data): Promise<string> {
+  const name = titleOf(c.data), t = now();
+  if (c.data.lockAt) throw new Fail(409, `${name}'s look is locked, so its four angles stay as they are. A person unlocks it on the character's page in the Workhouse. Nothing was saved.`);
+  if (!c.data.cover) throw new Fail(409, `${name} has no main picture yet. The four angles are made from it. Nothing was saved.`);
+  const id = newId();
+  await importFile(env, me.email, { id, url: a.sheet, name: `${name}, four angles`, show_id: c.show_id, quiet: true, data: { type: "character", character: c.id, title: `${name}, four angles: front, three-quarter, side and back`, prompt: str(a.prompt, 20_000), model: str(a.model, 200) } });
+  await env.DB.batch([env.DB.prepare("UPDATE work_docs SET data = json_set(data, '$.sheet', ?1), updated_at = ?2 WHERE id = ?3").bind(id, t, c.id), log(env, me.email, c.id, `made the four angles of ${name}`), bump(env)]);
+  return `Saved as the four angles of ${name}. It shows on the character's page, and every picture job and saved Higgsfield character uses it with the main picture from now on. Tell the person to look at it there: they can replace it or take it off if a view is wrong.`;
 }
 /** What a job says about a character whose look a person locked. */
 export const lockLine = (c: { data: Data }): string => (c.data.lockAt ? "\n  LOCKED LOOK: a person locked this look. Match the picture exactly: same shape, colors, face and size. Change nothing about how they look, whatever the shot asks for." : "");
@@ -571,10 +591,10 @@ async function stepText(env: WorkEnv, me: Member, id: string, picture: (f: View)
   const tag: View[] = [], rows: string[] = [];
   for (const c of open.length ? chars.filter((x) => (!x.data.newIn || x.data.lookAt) && !elOf(x, me.email) && !elNo(x, me.email) && open.some((s) => inShot(x, s))) : []) {
     if (tag.length >= 8) break;
-    const pics = ((await env.DB.prepare("SELECT * FROM work_docs WHERE deleted = 0 AND kind = 'file' AND (id = ?2 OR json_extract(data, '$.character') = ?1) AND json_extract(data, '$.mime') LIKE 'image/%' ORDER BY (id = ?2) DESC, created_at LIMIT 4").bind(c.id, String(c.data.cover || "")).all<Doc>()).results.map(view) as View[]);
+    const pics = ((await env.DB.prepare("SELECT * FROM work_docs WHERE deleted = 0 AND kind = 'file' AND (id = ?2 OR json_extract(data, '$.character') = ?1) AND json_extract(data, '$.mime') LIKE 'image/%' ORDER BY (id = ?2) DESC, (id = ?3) DESC, created_at LIMIT 4").bind(c.id, String(c.data.cover || ""), String(c.data.sheet || "")).all<Doc>()).results.map(view) as View[]);
     if (!pics.length) continue;
     const links: string[] = []; for (const f of pics) links.push(await picture(f));
-    tag.push(c); rows.push(`- ${titleOf(c.data)}, character_id ${c.id}\n  Look: ${str(c.data.prompt, 1500) || "see the pictures"}\n  Pictures, the first is the main one: ${links.join(" , ")}`);
+    tag.push(c); rows.push(`- ${titleOf(c.data)}, character_id ${c.id}\n  Look: ${str(c.data.prompt, 1500) || "see the pictures"}\n  Pictures, the first is the main one${pics.some((f) => f.id === c.data.sheet) ? ", the second is the four angles (front, three-quarter, side, back)" : ""}: ${links.join(" , ")}`);
   }
   if (tag.length) {
     return `DO THIS NEXT for ${T}: save ${tag.length === 1 ? "this character as a Higgsfield character element" : "these characters as Higgsfield character elements"} in this person's own Higgsfield, so every picture and clip uses the same character (no credits): ${tag.map((c) => titleOf(c.data)).join(", ")}.\n${hand("cast")}An element only works in the account that made it, so each person's Higgsfield gets its own, made from the same pictures on the character's page in the Workhouse. That is how two people get the same character.\nFor each one below:\n1. Look in this person's Higgsfield for an element with that name that is already there. If one is, and it shows the same character as the pictures, use it and make no new one.\n2. If not, bring the pictures into Higgsfield from their links and create an element from them: category character, the character's name as its name, and the look as its description.\n3. Use save_character with that character_id and element set to the element's id.\n${rows.join("\n")}\nMaking an element makes no picture and should cost nothing. If Higgsfield asks for credits for one, or this person's Higgsfield has no elements, do not pay: use save_character with that character_id and element set to none, and the picture is used as the reference.\nThen call next_step again.`;
@@ -601,7 +621,7 @@ async function stepText(env: WorkEnv, me: Member, id: string, picture: (f: View)
   const jobsFor = async (s: View): Promise<Job[]> => {
     const names = (Array.isArray(s.data.cast) ? s.data.cast : []).map(String), cast = names.length ? (await env.DB.prepare("SELECT * FROM work_docs WHERE deleted = 0 AND kind = 'character' AND (show_id IS ? OR id IN (SELECT value FROM json_each(?)))").bind(e.show_id, JSON.stringify(names)).all<Doc>()).results.map(view) as View[] : [];
     const mine = cast.filter((c) => names.some((n) => isChar(c, n))), refs: string[] = [];
-    for (const c of mine) refs.push(`- ${titleOf(c.data)}: ${c.data.prompt || "no look written yet"}${elOf(c, me.email) ? `\n  Higgsfield character element: ${elOf(c, me.email)} (saved in this person's own Higgsfield, so reference it)` : ""}${c.data.cover ? `\n  Picture: ${await picture({ ...c, id: String(c.data.cover) })}` : ""}${lockLine(c)}`);
+    for (const c of mine) refs.push(`- ${titleOf(c.data)}: ${c.data.prompt || "no look written yet"}${elOf(c, me.email) ? `\n  Higgsfield character element: ${elOf(c, me.email)} (saved in this person's own Higgsfield, so reference it)` : ""}${c.data.cover ? `\n  Picture: ${await picture({ ...c, id: String(c.data.cover) })}` : ""}${c.data.sheet && (await env.DB.prepare("SELECT 1 FROM work_docs WHERE id = ? AND deleted = 0").bind(String(c.data.sheet)).first()) ? `\n  Four angles (front, three-quarter, side, back), for any view that is not from the front: ${await picture({ ...c, id: String(c.data.sheet) })}` : ""}${lockLine(c)}`);
     const shared = L.pic(s) ? undefined : setupPic(docs, id, setupOf(s));
     if (shared) { await save(env, me.email, await getDoc(env, s.id), { set: { file: shared.id } }); await bump(env).run(); }
     const secs = Math.max(SHORTEST, Number(s.data.secs) || SHORTEST), frame = L.pic(s) || shared, old = frame ? tries(s) : ftries(s), n = list.indexOf(s) + 1;

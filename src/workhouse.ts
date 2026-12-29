@@ -644,7 +644,7 @@ export async function save(env: WorkEnv, email: string, d: Doc, b: Data): Promis
   const cur = JSON.parse(d.data) as Data;
   const set = cleanData(b.set ?? {});
   // A locked look stays as it is: nobody, and no Claude, changes the picture or the words of the look until a person unlocks it.
-  if (d.kind === "character" && cur.lockAt) for (const k of ["prompt", "cover"]) if (k in set && JSON.stringify(set[k] ?? "") !== JSON.stringify(cur[k] ?? "")) throw new Fail(409, `${String(cur.name || cur.title || "This character")}'s look is locked. Unlock it on the character's page to change it.`, { locked: true });
+  if (d.kind === "character" && cur.lockAt) for (const k of ["prompt", "cover", "sheet"]) if (k in set && JSON.stringify(set[k] ?? "") !== JSON.stringify(cur[k] ?? "")) throw new Fail(409, `${String(cur.name || cur.title || "This character")}'s look is locked. Unlock it on the character's page to change it.`, { locked: true });
   const base = (b.base && typeof b.base === "object" ? b.base : {}) as Data;
   // Field by field: two people can work on the same episode at once, and only a clash on
   // the very same field stops and asks.
