@@ -271,7 +271,7 @@
   }
   addEventListener("popstate", () => { if (!history.state?.dlg) document.querySelectorAll("dialog[open]").forEach((d) => d.close()); });
   document.addEventListener("click", (e) => { const a = e.target.closest?.('dialog a[href^="#"]'); if (a) { e.preventDefault(); go(a.getAttribute("href").slice(1)); } });
-  const sure = (q, yes) => new Promise((r) => { let ok = false; const d = modal(q, h("div", { class: "row" }, btn(yes, () => { ok = true; d.close(); }, "hot"), btn("Cancel", () => d.close())), { closed: () => r(ok), light: true }); });
+  const sure = (q, yes, more) => new Promise((r) => { let ok = false; const d = modal(q, [more ? h("p", {}, more) : null, h("div", { class: "row" }, btn(yes, () => { ok = true; d.close(); }, "hot"), btn("Cancel", () => d.close()))], { closed: () => r(ok), light: true }); });
   /** Small list of actions: next to the button on a computer, from the bottom on a phone. */
   function menu(e, items) {
     // An item can bring its own picture instead of an icon name.
@@ -628,7 +628,7 @@
   }
   const copy = (text) => guard(async () => { await navigator.clipboard.writeText(typeof text === "function" ? text() : text); toast("Copied"); });
   const trashIt = (d, then) => guard(async () => { const u = d.kind === "character" ? usedIn(d) : [];
-    if (!(await sure(u.length ? `"${title(d)}" is still in ${u.length === 1 ? "an episode" : count(u.length, "episode")}: ${u.slice(0, 4).map((x) => `${title(x.e)} (${usedHow(x)})`).join(", ")}${u.length > 4 ? " and more" : ""}. In the trash, Claude has nothing to draw them from there. To take them out of one episode only, use "Remove from this episode" on that episode's page. Move to the trash anyway?` : `Move "${title(d)}" to the trash?`, u.length ? "Move to trash anyway" : "Move to trash"))) return; await api(`doc/${d.id}/trash`, {}); await sync(true); then?.(); toast("In the trash. You can bring it back from People and settings."); });
+    if (!(await sure(`Move "${title(d)}" to the trash?`, u.length ? "Move to trash anyway" : "Move to trash", u.length ? `${title(d)} is still in ${u.length === 1 ? "an episode" : count(u.length, "episode")}: ${u.slice(0, 4).map((x) => `${title(x.e)} (${usedHow(x)})`).join(", ")}${u.length > 4 ? " and more" : ""}. In the trash, Claude has nothing to draw them from there. To take them out of one episode only, use "Remove from this episode" on that episode's page.` : ""))) return; await api(`doc/${d.id}/trash`, {}); await sync(true); then?.(); toast("In the trash. You can bring it back from People and settings."); });
   const older = (d, key, get) => guard(async () => {
     await flush(); const r = await api(`versions/${d.id}?field=${key}`);
     const m = modal("Older versions", r.versions.length ? r.versions.map((v) => h("div", { class: "box" }, h("div", { class: "row end" }, h("strong", {}, `${name(v.email)}, ${new Date(v.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`), btn("Bring back", () => { const el = get(); el.value = v.value; el.dispatchEvent(new Event("change")); m.close(); toast("Brought back. The newer one is saved here too."); }, "small")), h("div", { class: "pre" }, v.value))) : h("p", {}, "No older versions yet. They are saved as you write."));
