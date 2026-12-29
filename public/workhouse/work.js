@@ -108,16 +108,29 @@
   const dateText = (d) => { const [y, m, x] = d.split("-").map(Number); return new Date(y, m - 1, x).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }); };
 
   // ---- syncing ------------------------------------------------------------
-  let busy = false;
+  let busy = false, loadedAll = 0;
   async function sync(force) {
     if (busy && !force) return;
     busy = true;
     // Send anything half typed before the page is redrawn, so a redraw never shows old words.
     if (force) await flush();
     try {
-      const d = await api(`state?rev=${force ? 0 : S.rev}&at=${encodeURIComponent(location.hash.slice(1) || "home")}`);
+      // Ask only for what changed since this page last looked. Everything is loaded once at the start, when the server
+      // says too much changed, and every half hour, so a page can never drift far from the truth.
+      const at = encodeURIComponent(location.hash.slice(1) || "home"), whole = !S.me || !S.docs || Date.now() - loadedAll > 30 * 60000;
+      // After a click here, look one step back as well, so comments, hearts and takes are always fresh.
+      let d = await api(`state?rev=${whole ? 0 : force ? Math.max(1, S.rev - 1) : S.rev}&d=1&at=${at}`);
+      if (d.again) d = await api(`state?rev=0&at=${at}`);
       const first = !S.me;
-      S = d.same ? { ...S, ...d } : d;
+      if (d.delta) {
+        const m = new Map(S.docs.map((x) => [x.id, x]));
+        for (const id of d.out || []) m.delete(id);
+        for (const x of d.docs) m.set(x.id, x);
+        d.docs = [...m.values()].sort((a, b) => a.created_at - b.created_at); delete d.delta; delete d.out;
+        S = { ...S, ...d };
+      } else { if (!d.same) loadedAll = Date.now(); S = d.same ? { ...S, ...d } : d; }
+      // Asked for by a click here: draw again even when the server had nothing new, as a whole load used to.
+      if (d.same && force) { stackMap = null; head(); draw(); fillThumbs(); return; }
       if (!d.same) for (const [id, x] of fresh) { if (doc(id)) { if (!made.has(id)) fresh.delete(id); } else S.docs.push(x); }
       stackMap = null; head();
       if (!d.same) { if (first || force || (!typing() && !wirePlaying() && !crewPlaying)) draw(); else stale = true; }
@@ -164,6 +177,21 @@
   const flush = () => Promise.all([...saves.values()].map((f) => f()));
   addEventListener("beforeunload", (e) => { if (saves.size) { flush(); e.preventDefault(); } });
   document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); else sync().catch(() => {}); });
+  // A page left open keeps the old Workhouse until it is reloaded, so new buttons would be missing for that person.
+  // Every few minutes, and when the page comes back to the front, see whether the site changed, and say so with one bar.
+  let builtAs = null, newer = false;
+  async function siteCheck() {
+    if (newer) return;
+    try {
+      const r = await fetch("/workhouse/work.js", { method: "HEAD", cache: "no-store" }), tag = r.ok ? r.headers.get("etag") || r.headers.get("last-modified") : null;
+      if (!tag) return; if (builtAs === null) { builtAs = tag; return; }
+      if (tag === builtAs) return;
+      newer = true;
+      const bar = h("div", { class: "newbar", role: "status" }, h("span", { class: "grow" }, "The Workhouse was updated. Reload to get the newest buttons and fixes."), h("button", { type: "button", class: "btn small hot", onclick: () => flush().catch(() => {}).then(() => location.reload()) }, "Reload"));
+      document.body.append(bar);
+    } catch {}
+  }
+  siteCheck(); setInterval(siteCheck, 240000); document.addEventListener("visibilitychange", () => { if (!document.hidden) siteCheck(); });
 
   function clash(d, key, el, mine, info, setBase) {
     return new Promise((done) => {
@@ -201,6 +229,7 @@
     play: '<path d="M7 4.500v15l12-7.500z" fill="currentColor"/>', pause: '<path d="M8 5v14M16 5v14" stroke-width="4"/>', undo: '<path d="M8 5L4 9l4 4"/><path d="M4 9h10a5.500 5.500 0 0 1 0 11h-3"/>', voice: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.500 9a4 4 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11"/>',
     grip: '<path d="M9 6v.1M15 6v.1M9 12v.1M15 12v.1M9 18v.1M15 18v.1" stroke-width="3"/>', action: '<rect x="3" y="9" width="18" height="11" rx="2"/><path d="M3 9l2-5 16 3-.5 2M9 5l1.500 4M15 6l1 3"/>', text: '<path d="M5 6h14M5 11h14M5 16h9"/>',
     book: '<path d="M12 6.500C10 5 7 4.500 3 4.500v13.500c4 0 7 .5 9 2 2-1.500 5-2 9-2V4.500c-4 0-7 .5-9 2zM12 6.500V20"/>',
+    lock: '<rect x="5" y="11" width="14" height="10" rx="2.500"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', unlock: '<rect x="5" y="11" width="14" height="10" rx="2.500"/><path d="M8 11V8a4 4 0 0 1 7.500-2"/>',
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', caret: '<path d="M6 9l6 6 6-6"/>', star: '<path d="M12 3l2.700 5.700 6.300.8-4.600 4.300 1.200 6.200L12 17l-5.600 3 1.200-6.200L3 9.500l6.300-.8z"/>', people: '<circle cx="9" cy="8" r="4"/><path d="M2 20a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8M18 14a7 7 0 0 1 4 6"/>',
   };
   const icon = (n) => { const s = h("span", { class: "ic", "aria-hidden": "true" }); s.innerHTML = `<svg viewBox="0 0 24 24">${ICONS[n]}</svg>`; return s; };
@@ -1160,6 +1189,15 @@
     return h("div", { class: "castwarn stack" }, h("p", { class: "sm" }, `${name(rc.by)} is taking ${rc.outName} out of this episode${rc.toName ? `, with ${rc.toName} in their part` : ""}. Claude ${steps[rc.step] || "is on it"}. No credits.`),
       h("div", { class: "row" }, startBtn("Do it now", engineAsk(e), e.id, "small hot"), rc.step === "script" ? btn("Never mind", guard(async () => { await api(`doc/${e.id}/recast`, { v: "" }); await sync(true); }), "small") : null));
   }
+  /** The story in 8 lines, saved with the script, so anyone can judge the story in half a minute before reading it all. */
+  function storyBox(e) {
+    const lines = String(e.data.spine || "").split("\n").map((x) => x.trim()).filter(Boolean); if (!lines.length) return linesOf(e.id).length ? h("section", { class: "stack storysec" }, h("h2", {}, "The story in 8 lines"), h("p", { class: "sm muted narrow" }, "This script was written before stories came with their 8 lines. The next script Claude writes for this episode will have them.")) : null;
+    const cut = (x) => { const m = /^((?:and )?(?:once upon a time|every day|but one day|because of that|until finally|ever since then|ever since))[,:]?\s*/i.exec(x); return m ? [h("strong", {}, m[1] + " "), x.slice(m[0].length)] : x; };
+    return h("section", { class: "stack storysec" }, h("div", { class: "row end" }, h("h2", {}, "The story in 8 lines"), h("a", { class: "sm", href: `#episode-${e.id}/script` }, "Read the script")),
+      e.data.lesson ? h("p", { class: "lessonline" }, h("span", { class: "tchip on" }, "What kids learn"), " ", e.data.lesson) : null,
+      h("ol", { class: "spine" }, lines.map((x) => h("li", {}, cut(x)))),
+      h("p", { class: "sm muted narrow" }, "Read it out loud with \"and then\" between two lines. If it still sounds fine there, that part of the story is not holding, and the script will not either."));
+  }
   function castBox(e) {
     const fresh = newCast(e), { got, odd } = castIn(e), rest = got.filter((x) => !fresh.includes(x.c)); if (!fresh.length && !rest.length && !odd.length) return null;
     const wait = fresh.filter((c) => lookWait(c) && !needsFace(c)).length, used = (x) => (x.shots ? `In ${count(x.shots, "shot")}` : `Talks ${count(x.lines, "time")}`);
@@ -1177,8 +1215,8 @@
       const [cls, what, more] = mine ? ["on", "In your Higgsfield", others.length ? `Claude uses the saved character. Also in ${andList(others)}'s` : "Claude uses the saved character"] : !p ? ["bad", "No picture yet", others.length ? `It is in ${andList(others)}'s Higgsfield, but your Claude has nothing to go by` : "Claude would make them up"] : elNot(c, S.me.email) ? ["", "Picture only", "Could not be saved in your Higgsfield, so Claude uses their picture"] : ["", "Not in your Higgsfield yet", `${others.length ? `It is in ${andList(others)}'s. ` : ""}Your Claude saves its own copy from their pictures before their first shot`];
       const says = c.data.quiet ? "Never talks, sounds go in at the edit" : smp ? "Voice from their sample" : x.lines ? "No voice sample, so each clip makes one up" : "";
       const going = e.data.recast && e.data.recast.out === c.id;
-      return h("div", { class: "castwrap" }, h("a", { class: "castchip" + (going ? " going" : ""), href: "#character-" + c.id }, h("span", { class: "cpic" }, p || "?"), h("span", { class: "stack grow" }, h("strong", {}, title(c)), going ? h("span", { class: "sm hfline bad" }, "Being taken out of this episode") : h("span", { class: "sm hfline " + cls }, what), h("span", { class: "sm muted" }, `${more}. ${used(x)}.`), says ? h("span", { class: "sm " + (smp || c.data.quiet ? "hfline on" : "muted") }, says + ".") : null)),
-        e.data.recast ? null : ibtn("more", `More for ${title(c)}`, (ev) => menu(ev, [["file", "Open the character", () => go("character-" + c.id)], ["back", "Remove from this episode", () => outSheet(e, x)]]))); };
+      return h("div", { class: "castwrap" }, h("a", { class: "castchip" + (going ? " going" : ""), href: "#character-" + c.id }, h("span", { class: "cpic" }, p || "?"), h("span", { class: "stack grow" }, h("strong", {}, title(c), locked(c) ? [" ", lockTag(c)] : null), going ? h("span", { class: "sm hfline bad" }, "Being taken out of this episode") : h("span", { class: "sm hfline " + cls }, what), h("span", { class: "sm muted" }, `${more}. ${used(x)}.`), says ? h("span", { class: "sm " + (smp || c.data.quiet ? "hfline on" : "muted") }, says + ".") : null)),
+        e.data.recast ? null : ibtn("more", `More for ${title(c)}`, (ev) => menu(ev, [["file", "Open the character", () => go("character-" + c.id)], locked(c) ? ["unlock", "Unlock the look", () => unlockIt(c)] : ["draw", "Change the look", () => lookSheet(c)], !locked(c) && c.data.cover ? ["lock", "Lock this look", () => lockIt(c)] : null, ["back", "Remove from this episode", () => outSheet(e, x)]]))); };
     const usedAll = (x) => [x.shots ? `In ${count(x.shots, "shot")}` : "", x.lines ? `${x.shots ? "talks" : "Talks"} ${count(x.lines, "time")}` : ""].filter(Boolean).join(", ");
     const stray = (x) => { const g = goneChar(x.name, e); return h("div", { class: "castchip odd" }, h("span", { class: "cpic" }, "?"), h("span", { class: "stack grow" }, h("strong", {}, x.name), h("span", { class: "sm hfline bad" }, g ? "This character is in the trash" : "No character yet"), h("span", { class: "sm muted" }, g ? `${name(g.by)} moved it there ${ago(g.at)}. This episode still uses them. ${usedAll(x)}.` : `Claude would make them up fresh in every shot. ${usedAll(x)}.`),
       h("span", { class: "row" }, g ? btn("Bring the character back", guard(async () => { await api(`doc/${g.id}/restore`, {}); await sync(true); toast(`${g.title} is back, with everything on the page.`); }), "small hot") : btn("Create character", () => add("character", { show_id: e.show_id, data: { name: x.name } }), "small hot"), btn("Not a character", guard(async () => { await api("doc/" + e.id, { set: { notCast: [...new Set([...(Array.isArray(e.data.notCast) ? e.data.notCast : []), x.name])] } }); await sync(true); }), "small")))); };
@@ -1212,7 +1250,7 @@
   function redoSheet(e) {
     const l = shots(e.id), withPrev = l.filter((s) => doc(s.data.preview)), n = new Set(withPrev.map((s) => s.data.preview)).size, okN = new Set(withPrev.filter((s) => s.data.previewOk).map((s) => s.data.preview)).size;
     let keep = false;
-    const note = h("textarea", { rows: 4, maxlength: 1000, placeholder: "Such as: softer morning light, Hiccups is half as tall as Milo, keep the castle in the background", "aria-label": "What should change in every picture" }); note.value = e.data.previewNote || "";
+    const note = h("textarea", { rows: 4, maxlength: 1000, placeholder: "Such as: softer morning light, the small one is half as tall as the tall one, keep the house in the background", "aria-label": "What should change in every picture" }); note.value = e.data.previewNote || "";
     const go = h("a", { class: "btn hot", target: "_blank", rel: "noopener", href: "https://claude.ai/new?q=" + encodeURIComponent(previewAsk(e)), onclick: (ev) => { const text = note.value.trim(); if (!text) { ev.preventDefault(); note.focus(); return toast("Say what should change first."); }
       api(`doc/${e.id}/previews`, { v: "redo", note: text, keepOk: keep }).then(() => sync(true)).catch((x) => toast(x.message || "That did not save.")); d.close(); } }, "Redo them with Claude, free");
     const d = modal("Redo the preview pictures with changes", h("div", { class: "stack" },
@@ -1647,7 +1685,7 @@
             return groups.map(([t, x]) => (t && groups.length > 1 ? sect(t, null, cards(x)) : cards(x)));
           } });
       },
-      characters: () => (l.characters.length ? listTools(base + "chars", l.characters, { tab: "characters", find: "Search characters", sorts: ["oldest", "name", "newest", "changed", "liked"], more: [all && showFilter], buttons: btn([icon("plus"), "New character"], () => add("character"), "hot"), show: (list) => list.length && h("div", { class: "cards faces" }, list.map((c) => card(c, "#character-" + c.id, h("span", { class: "pic" }, charPic(c) || blank(c.show_id, "character")), {}, h("span", { class: "sm muted" }, c.data.role || ""), h("span", { class: "sm hfline" + (elFor(c, S.me.email) ? " on" : "") }, c.data.newIn && !c.data.lookAt ? "New, look not approved yet" : elFor(c, S.me.email) ? "In your Higgsfield" : elNames(c, true).length ? `In ${andList(elNames(c, true))}'s Higgsfield` : c.data.element ? "In Higgsfield" : "Not in Higgsfield yet"), all && showTag(c.show_id)))) }) : [none("character", "Keep everyone's look, voice and habits here so they stay the same in every episode.", "New character", () => add("character"))]),
+      characters: () => (l.characters.length ? listTools(base + "chars", l.characters, { tab: "characters", find: "Search characters", sorts: ["oldest", "name", "newest", "changed", "liked"], more: [all && showFilter], buttons: btn([icon("plus"), "New character"], () => add("character"), "hot"), show: (list) => list.length && h("div", { class: "cards faces" }, list.map((c) => card(c, "#character-" + c.id, h("span", { class: "pic" }, charPic(c) || blank(c.show_id, "character")), {}, h("span", { class: "sm muted" }, c.data.role || ""), lockTag(c), doc(c.data.lookNew) ? h("span", { class: "sm hfline bad" }, "A new look to check") : null, h("span", { class: "sm hfline" + (elFor(c, S.me.email) ? " on" : "") }, c.data.newIn && !c.data.lookAt ? "New, look not approved yet" : elFor(c, S.me.email) ? "In your Higgsfield" : elNames(c, true).length ? `In ${andList(elNames(c, true))}'s Higgsfield` : c.data.element ? "In Higgsfield" : "Not in Higgsfield yet"), all && showTag(c.show_id)))) }) : [none("character", "Keep everyone's look, voice and habits here so they stay the same in every episode.", "New character", () => add("character"))]),
       files() {
         if (!l.files.length) return [none("file", "Pictures, drawings, clips and finished episodes go here. You can also drop files anywhere on this page.", "Upload", () => upload(kit))];
         const own = (kind, k) => by(kind).filter((d) => l.files.some((f) => (k === "episode_id" ? f.episode_id : f.data[k]) === d.id)).sort((a, b) => nat(title(a), title(b))).map((d) => [d.id, title(d)]);
@@ -1704,7 +1742,7 @@
     const scenes = scenesOf(e.id).filter((s) => s.head).length, secs = list.reduce((n, s) => n + shotSecs(s), 0);
     const row = (tabName, t, sub) => h("a", { class: "rowlink", href: `#${base}/${tabName}` }, h("strong", { class: "grow" }, t), h("span", { class: "muted" }, sub), icon("next"));
     return [h("div", { class: "top" }, crumb(showHash(e.show_id, "episodes"), "Episodes"), h("div", { class: "row nowrap" }, h("div", { class: "grow" }, quiet(e, "title", note, { class: "quiet h1", "aria-label": "Episode title" })), note, ibtn("more", "More", more)), sixPills(e)),
-      h("div", { class: "epmain" }, h("div", { class: "stack stagebox" }, stage), panel(e)), castBox(e), previewBox(e), sectionsBox(e),
+      h("div", { class: "epmain" }, h("div", { class: "stack stagebox" }, stage), panel(e)), storyBox(e), castBox(e), previewBox(e), sectionsBox(e),
       h("div", { class: "rows" }, row("script", "Script", scriptOf(e) ? (scenes ? count(scenes, "scene") : "Written") : "Not written yet"), row("shots", "Storyboard", list.length ? `${count(list.length, "shot")}, ${clock(secs)}` : "No shots yet"),
         row("wire", "Rough cartoon", e.data.wire ? "Watch it or change the text behind it" : "Not made yet"), fs.length ? row("files", "Files", count(fs.length, "file")) : null),
       h("section", { class: "stack epnotes" }, h("div", { class: "row end" }, h("h2", {}, "Notes"), others().length ? h("button", { type: "button", class: "link", onclick: () => tell(doc(e.id) || e) }, others().length > 1 ? "Send it to someone" : `Send it to ${others()[0].name}`) : null),
@@ -1926,13 +1964,44 @@
       f && !c.data.quiet ? h("label", { class: "stack sm" }, "Words every voice prompt for them starts with (optional)", quiet(c, "voiceSay", note, { placeholder: "The same voice as @Audio 1, exactly the same voice, acting in a family cartoon. No music, no background sound.", "aria-label": "Voice words" })) : null),
       h("div", { class: "row" }, f ? btn("Remove", guard(async () => { await api("doc/" + c.id, { set: { voiceFile: "" } }); await sync(true); }), "small") : null, btn(f ? "Change" : "Pick a sample", () => pickVoice(c, kit), "small hot")));
   }
+  // ---- one character's look: change it, then lock it -----------------------------
+  const locked = (c) => !!(c && c.data.lockAt);
+  const lockTag = (c) => (locked(c) ? h("span", { class: "locktag", title: `Look locked by ${name(c.data.lockBy || "")}` }, icon("lock"), "Locked") : null);
+  const lookAsk = (c) => `Use my Workhouse connector and my Higgsfield connector. Change how my character "${title(c)}" looks (character id ${c.id}). Read get_character for that id: it has what I asked for, the look and the main picture. Read look_guide. Make ONE new picture with nano_banana and use_unlim true, with the main picture as the reference picture. Change only what I asked for and keep everything else the same. Get the price first. It must be 0 credits: if it is not, tell me the price and stop. Then save it with save_character (character_id, new_look, prompt, model) and tell me it is ready on the character's page. Change nothing else in the Workhouse.`;
+  const setLook = (c, b, done) => guard(async () => { await api(`doc/${c.id}/charlook`, b); await sync(true); if (done) toast(done); })();
+  /** Say what should change about one character, then a Claude chat makes one new picture, free. */
+  function lookSheet(c, again) {
+    if (locked(c)) return toast(`${title(c)}'s look is locked. Unlock it first.`);
+    const note = h("textarea", { rows: 4, maxlength: 1000, placeholder: "Such as: bigger ears, a lighter green, no hat, a little shorter", "aria-label": `What should change about ${title(c)}` }); note.value = c.data.fixAsk || "";
+    const go = h("a", { class: "btn hot", target: "_blank", rel: "noopener", href: "https://claude.ai/new?q=" + encodeURIComponent(lookAsk(c)), onclick: (ev) => { const text = note.value.trim(); if (!text) { ev.preventDefault(); note.focus(); return toast("Say what should change first."); }
+      api(`doc/${c.id}/charlook`, { v: again ? "again" : "ask", note: text }).then(() => sync(true)).catch((x) => toast(x.message || "That did not save.")); d.close(); } }, "Have Claude change it, free");
+    const d = modal(again ? `Try ${title(c)} again` : `Change how ${title(c)} looks`, h("div", { class: "stack" },
+      h("p", { class: "muted" }, `Write what should change. Claude makes one new picture from ${title(c)}'s main picture in a chat, for free, and changes only that. The new picture waits here next to the old one, and nothing uses it until you pick it.`),
+      h("label", { class: "stack" }, "What should change?", note),
+      h("p", { class: "sm muted" }, "Only this character changes. Episodes, other characters and clips that are already made stay as they are."),
+      h("div", { class: "row" }, go, btn("Cancel", () => d.close()))), { light: true });
+  }
+  const lockIt = (c) => sure(`Lock how ${title(c)} looks?`, "Lock this look", `Claude will match this picture in every picture and clip, and nobody can change the picture or the words of the look, not Claude and not by accident, until one of you unlocks it here.`).then((y) => y && setLook(c, { v: "lock" }, `${title(c)}'s look is locked.`));
+  const unlockIt = (c) => sure(`Unlock how ${title(c)} looks?`, "Unlock", "The look can be changed again. Nothing changes until someone changes it.").then((y) => y && setLook(c, { v: "unlock" }, "Unlocked."));
+  /** Under a character's picture: locked or not, what was asked, and a new look waiting to be picked. */
+  function lookBox(c) {
+    const fresh = doc(c.data.lookNew), cov = doc(c.data.cover);
+    if (locked(c)) return h("div", { class: "lookbox on" }, h("div", { class: "row nowrap" }, icon("lock"), h("div", { class: "stack grow" }, h("strong", {}, "This look is locked"), h("span", { class: "sm" }, `${name(c.data.lockBy || "")} locked it ${ago(c.data.lockAt)}. Claude matches this picture in every picture and clip, and nobody can change it until it is unlocked.`))), h("div", { class: "row" }, btn([icon("unlock"), "Unlock"], () => unlockIt(c), "small")));
+    if (fresh) return h("div", { class: "lookbox" }, h("strong", {}, "A new look to check"), c.data.fixAsk ? h("p", { class: "sm muted" }, `Asked for: ${c.data.fixAsk}`) : null,
+      h("div", { class: "lookpair" }, h("figure", {}, cov ? h("button", { type: "button", class: "portrait", "aria-label": "Open the look as it is now", onclick: () => openFile(cov.id, [cov.id, fresh.id]) }, pic(cov, { loading: null })) : h("span", { class: "portrait" }, blank(c.show_id, "character")), h("figcaption", { class: "sm muted" }, "Now")), h("figure", {}, h("button", { type: "button", class: "portrait", "aria-label": "Open the new look", onclick: () => openFile(fresh.id, cov ? [cov.id, fresh.id] : [fresh.id]) }, pic(fresh, { loading: null })), h("figcaption", { class: "sm" }, h("strong", {}, "New")))),
+      h("div", { class: "row" }, btn("Use the new one", () => setLook(c, { v: "use" }, `${title(c)} has the new look. Lock it when it is right.`), "hot small"), btn("Try again", () => lookSheet(c, true), "small"), btn("Keep the old one", () => setLook(c, { v: "keep" }), "small")),
+      h("p", { class: "sm muted" }, "Using the new one also has each of your Claudes save the character in Higgsfield again, from the new picture, before the next shot. That is free."));
+    return h("div", { class: "lookbox" }, c.data.fixAsk ? h("p", { class: "sm" }, h("strong", {}, "Change asked for: "), c.data.fixAsk, " ", h("a", { class: "sm", target: "_blank", rel: "noopener", href: "https://claude.ai/new?q=" + encodeURIComponent(lookAsk(c)) }, "Open the chat again"), " · ", h("button", { type: "button", class: "link sm", onclick: () => setLook(c, { v: "" }) }, "Never mind")) : null,
+      h("div", { class: "row" }, btn([icon("draw"), "Change the look"], () => lookSheet(c), "small"), cov ? btn([icon("lock"), "Lock this look"], () => lockIt(c), "small hot") : null),
+      h("p", { class: "sm muted" }, cov ? "Happy with how they look? Lock it, and it stays this way in every picture and clip." : "Add a main picture first. Then you can change it or lock it."));
+  }
   function characterPage(c) {
     const pics = files((f) => f.data.character === c.id), note = h("span", { class: "saved" }), kit = { character: c.id, show_id: c.show_id || "", type: "character" }, cov = doc(c.data.cover) || pics.find((f) => thumb(f));
-    const p = quiet(c, "prompt", note, { placeholder: "Describe the look the way you would type it into the image tool", "aria-label": "Look, as a prompt" }, true);
+    const p = locked(c) ? h("div", { class: "stack" }, h("p", { class: "lockedtext" }, c.data.prompt || "No words for the look yet."), h("p", { class: "sm muted" }, "Locked with the look. Unlock to change these words.")) : quiet(c, "prompt", note, { placeholder: "Describe the look the way you would type it into the image tool", "aria-label": "Look, as a prompt" }, true);
     const line = (label, el, more) => h("div", { class: "line" }, h("div", { class: "row end" }, h("strong", {}, label), more), el);
     const back = showHash(c.show_id, "characters");
-    return [h("div", { class: "top" }, crumb(back, doc(c.show_id) ? title(doc(c.show_id)) + " characters" : "All characters"), h("div", { class: "row nowrap" }, h("div", { class: "grow" }, quiet(c, "name", note, { class: "quiet h1", "aria-label": "Name" })), note, ibtn("send", "Send this to someone", () => tell(doc(c.id) || c)), heart(c), ibtn("more", "More", (e) => menu(e, [["file", "Change the main picture", () => chooseFile("Pick a picture", async (id) => { await api("doc/" + c.id, { set: { cover: id } }); await sync(true); }, kit)], ["shows", "Move to another show", () => { const s = showPick(c.show_id || ""); s.onchange = guard(() => api("doc/" + c.id, { show_id: s.value || null })); modal("Which show?", field("Show", s)); }], ["trash", "Move to trash", trashIt(c, () => go(back)), "bad"]])))),
-      h("div", { class: "two flip" }, h("div", { class: "stack" }, cov ? h("button", { type: "button", class: "portrait", "aria-label": "Open the picture", onclick: () => openFile(cov.id, pics.map((f) => f.id)) }, pic(cov, { loading: null })) : h("span", { class: "portrait" }, blank(c.show_id, "character"))),
+    return [h("div", { class: "top" }, crumb(back, doc(c.show_id) ? title(doc(c.show_id)) + " characters" : "All characters"), h("div", { class: "row nowrap" }, h("div", { class: "grow" }, quiet(c, "name", note, { class: "quiet h1", "aria-label": "Name" })), note, ibtn("send", "Send this to someone", () => tell(doc(c.id) || c)), heart(c), lockTag(c), ibtn("more", "More", (e) => menu(e, [locked(c) ? ["unlock", "Unlock the look", () => unlockIt(c)] : ["draw", "Change the look", () => lookSheet(c)], !locked(c) && c.data.cover ? ["lock", "Lock this look", () => lockIt(c)] : null, ["file", "Change the main picture", () => (locked(c) ? toast(`${title(c)}'s look is locked. Unlock it first.`) : chooseFile("Pick a picture", async (id) => { await api("doc/" + c.id, { set: { cover: id } }); await sync(true); }, kit))], ["shows", "Move to another show", () => { const s = showPick(c.show_id || ""); s.onchange = guard(() => api("doc/" + c.id, { show_id: s.value || null })); modal("Which show?", field("Show", s)); }], ["trash", "Move to trash", trashIt(c, () => go(back)), "bad"]])))),
+      h("div", { class: "two flip" }, h("div", { class: "stack" }, cov ? h("button", { type: "button", class: "portrait", "aria-label": "Open the picture", onclick: () => openFile(cov.id, pics.map((f) => f.id)) }, pic(cov, { loading: null })) : h("span", { class: "portrait" }, blank(c.show_id, "character")), lookBox(c)),
         h("div", { class: "stack gap fields" }, h("div", { class: "lines" }, line("In episodes", (() => { const u = usedIn(c); return u.length ? h("div", { class: "usedin" }, u.map((x) => h("a", { class: "tchip", href: "#episode-" + x.e.id }, `${title(x.e)}, ${usedHow(x)}`))) : h("p", { class: "sm muted" }, "Not in any episode yet."); })()), line("In Higgsfield", h("p", { class: "sm" }, `${elFor(c, S.me.email) ? "Saved in your Higgsfield as a character. Claude references it in every picture and clip you make with them." : "Not in your Higgsfield yet. Your Claude saves a copy from the pictures here before the first shot with them."}${elNames(c, true).length ? ` Also saved in ${andList(elNames(c, true))}'s.` : ""} A saved character only works in the account that made it, so each of you gets your own, made from the same pictures.`)), line("Also called", quiet(c, "aka", note, { placeholder: "Other names in scripts, with commas", "aria-label": "Also called" })), line("Who they are", quiet(c, "role", note, { placeholder: "The grump, the hero...", "aria-label": "Who they are" })), line("Personality, habits, running jokes", quiet(c, "about", note, { placeholder: "What are they like?", "aria-label": "Personality" }, true)), line("How they sound", quiet(c, "voice", note, { placeholder: "High and bouncy, slow and sleepy...", "aria-label": "How they sound" })), voiceLine(c, kit, line, note), line("Look, as a prompt", p, h("div", { class: "row" }, btn([icon("clock"), "Older"], older(c, "prompt", () => p), "small"), btn([icon("copy"), "Copy"], copy(() => p.value), "small hot")))),
           sect("Pictures", h("div", { class: "row" }, btn([icon("draw"), "Draw"], () => sketch(kit), "small"), btn([icon("plus"), "Add"], () => upload(kit), "small hot")), grid(pics, h("p", { class: "muted" }, "Sheets, sketches and test clips go here.")))), sect("Talk", null, talk(c.id)))];
   }

@@ -34,7 +34,7 @@ export function planSig(e: { data: Data }, list: View[]): string {
 export function markStale(docs: View[]): void {
   for (const e of docs) { const r = e.kind === "episode" ? runOf(e) : null; if (r) e.data.run = { ...r, stale: r.sig !== planSig(e, inPlan(docs, e.id)) }; }
 }
-const load = async (env: WorkEnv, id: string) => (await env.DB.prepare("SELECT * FROM work_docs WHERE deleted = 0 AND (id = ?1 OR episode_id = ?1) AND kind != 'note'").bind(id).all<Doc>()).results.map(view) as View[];
+const load = async (env: WorkEnv, id: string) => (await env.DB.prepare("SELECT * FROM work_docs WHERE id = ?1 AND deleted = 0 AND kind != 'note' UNION ALL SELECT * FROM work_docs WHERE episode_id = ?1 AND deleted = 0 AND kind != 'note'").bind(id).all<Doc>()).results.map(view) as View[];
 const takesOf = async (env: WorkEnv, id: string) => (await env.DB.prepare("SELECT * FROM work_takes WHERE episode_id = ? ORDER BY created_at").bind(id).all<Take>()).results;
 const spent = (t: Take[]) => Math.round(t.reduce((n, x) => n + x.credits, 0) * 100) / 100;
 export const costOf = (list: View[], rate: number) => Math.round(list.reduce((n, s) => n + Math.max(SHORTEST, Number(s.data.secs) || SHORTEST), 0) * rate * 100) / 100;
@@ -296,6 +296,55 @@ export async function markLook(env: WorkEnv, me: Member, d: Doc, b: Data): Promi
   } else throw new Fail(400, "Say yes or no.");
   return { ok: true };
 }
+/** Changing how one character looks, and locking a look that is right. From the page only.
+ *  ask: words about what should change (Claude makes one new picture from the main picture and saves it with `saveNewLook`).
+ *  use / again / keep: the person's answer on that new picture. lock / unlock: a locked look cannot be changed by anyone until a person unlocks it. */
+export async function charLook(env: WorkEnv, me: Member, d: Doc, b: Data): Promise<{ ok: true }> {
+  const c = view(d) as View, v = str(b.v, 8), note = str(b.note, 2000), t = now(), name = titleOf(c.data);
+  if (d.kind !== "character") throw new Fail(400, "That is not a character.");
+  const up = (sql: string, ...binds: unknown[]) => env.DB.prepare(`UPDATE work_docs SET data = ${sql}, updated_by = ?1, updated_at = ?2 WHERE id = ?3`).bind(me.email, t, d.id, ...binds);
+  if (v === "lock") {
+    if (!c.data.cover) throw new Fail(409, "Give them a main picture first. The lock keeps that picture.");
+    if (c.data.lookNew) throw new Fail(409, "There is a new look waiting. Pick one first, then lock it.");
+    await env.DB.batch([up("json_remove(json_set(data, '$.lockBy', ?1, '$.lockAt', ?2, '$.lockPic', ?4), '$.fixAsk', '$.fixAskBy', '$.fixAskAt')", String(c.data.cover)), log(env, me.email, d.id, `locked the look of ${name}`), bump(env)]);
+  } else if (v === "unlock") {
+    await env.DB.batch([up("json_remove(data, '$.lockBy', '$.lockAt', '$.lockPic')"), log(env, me.email, d.id, `unlocked the look of ${name}`), bump(env)]);
+  } else if (v === "ask") {
+    if (c.data.lockAt) throw new Fail(409, `${name}'s look is locked. Unlock it first.`);
+    if (!note) throw new Fail(400, "Say what should change.");
+    await env.DB.batch([up("json_set(data, '$.fixAsk', ?4, '$.fixAskBy', ?1, '$.fixAskAt', ?2)", note), log(env, me.email, d.id, `asked for a change to how ${name} looks: ${note}`), bump(env)]);
+  } else if (v === "") {
+    await env.DB.batch([up("json_remove(data, '$.fixAsk', '$.fixAskBy', '$.fixAskAt')"), bump(env)]);
+  } else if (v === "use") {
+    const f = str(c.data.lookNew, 48); if (!f) throw new Fail(409, "There is no new look to pick.");
+    if (c.data.lockAt) throw new Fail(409, `${name}'s look is locked. Unlock it first.`);
+    const words = str(c.data.lookNewPrompt, 20_000), stmts = [];
+    // The old wording of the look is kept, like any other change to it.
+    if (words && c.data.prompt && words !== c.data.prompt) stmts.push(env.DB.prepare("INSERT INTO work_versions (doc_id, field, value, email, created_at) VALUES (?1, 'prompt', ?2, ?3, ?4)").bind(d.id, String(c.data.prompt), me.email, t));
+    // Every saved Higgsfield character was made from the old picture, so each person's Claude saves a new one before their next shot.
+    stmts.push(up(`json_remove(json_set(data, '$.cover', ?4, '$.lookWas', ?5${words ? ", '$.prompt', ?6" : ""}), '$.lookNew', '$.lookNewPrompt', '$.lookNewBy', '$.lookNewAt', '$.fixAsk', '$.fixAskBy', '$.fixAskAt', '$.els', '$.elsNo', '$.element', '$.elementBy')`, f, String(c.data.cover || ""), ...(words ? [words] : [])), log(env, me.email, d.id, `picked the new look of ${name}`), bump(env));
+    await env.DB.batch(stmts);
+  } else if (v === "again") {
+    if (!c.data.lookNew) throw new Fail(409, "There is no new look to answer.");
+    if (!note) throw new Fail(400, "Say what should change.");
+    await env.DB.batch([up("json_remove(json_set(data, '$.fixAsk', ?4, '$.fixAskBy', ?1, '$.fixAskAt', ?2), '$.lookNew', '$.lookNewPrompt', '$.lookNewBy', '$.lookNewAt')", note), log(env, me.email, d.id, `asked for another try at how ${name} looks: ${note}`), bump(env)]);
+  } else if (v === "keep") {
+    await env.DB.batch([up("json_remove(data, '$.lookNew', '$.lookNewPrompt', '$.lookNewBy', '$.lookNewAt', '$.fixAsk', '$.fixAskBy', '$.fixAskAt')"), log(env, me.email, d.id, `kept the look of ${name} as it was`), bump(env)]);
+  } else throw new Fail(400, "Say lock, unlock, ask, use, again or keep.");
+  return { ok: true };
+}
+/** A new picture of a character that a person asked to change. It waits on the character's page next to the old one, and nothing uses it until a person picks it. */
+export async function saveNewLook(env: WorkEnv, me: Member, c: View, a: Data): Promise<string> {
+  const name = titleOf(c.data), t = now();
+  if (c.data.lockAt) throw new Fail(409, `${name}'s look is locked, so it stays as it is. A person unlocks it on the character's page in the Workhouse. Nothing was saved.`);
+  if (!c.data.fixAsk && !c.data.lookNew) throw new Fail(409, `Nobody asked for a change to how ${name} looks. A person asks on the character's page in the Workhouse ("Change the look"). Nothing was saved.`);
+  const id = newId();
+  await importFile(env, me.email, { id, url: a.new_look, name: `${name}, new look`, show_id: c.show_id, quiet: true, data: { type: "character", character: c.id, title: `${name}, new look`, prompt: str(a.prompt, 20_000), model: str(a.model, 200), lookTry: true } });
+  await env.DB.batch([env.DB.prepare("UPDATE work_docs SET data = json_set(data, '$.lookNew', ?1, '$.lookNewPrompt', ?2, '$.lookNewBy', ?3, '$.lookNewAt', ?4), updated_at = ?4 WHERE id = ?5").bind(id, str(a.prompt, 20_000), me.email, t, c.id), log(env, me.email, c.id, `made a new look for ${name} to check`), bump(env)]);
+  return `Saved. The new picture waits on ${name}'s page next to the old one. Nothing uses it until a person picks it there: Use the new one, Try again, or Keep the old one. Tell the person it is ready to look at.`;
+}
+/** What a job says about a character whose look a person locked. */
+export const lockLine = (c: { data: Data }): string => (c.data.lockAt ? "\n  LOCKED LOOK: a person locked this look. Match the picture exactly: same shape, colors, face and size. Change nothing about how they look, whatever the shot asks for." : "");
 async function startCharTake(env: WorkEnv, me: Member, a: Data, cost: number): Promise<string> {
   const c = view(await getDoc(env, str(a.character_id, 48))) as View, ep = str(a.episode_id, 48) || str(c.data.newIn, 48);
   if (c.kind !== "character" || !isNew(c)) throw new Fail(409, "That character needs no new picture. Call next_step.");
@@ -375,6 +424,29 @@ async function handOut(env: WorkEnv, me: Member, ep: string, jobs: { role: strin
     await touch(env, me, ep, `${jobs.length} helpers are on it at once: ${names.join(", ").toLowerCase()}`);
   } catch { /* the diary is never worth failing a job for */ }
 }
+/** How a story is built here, handed to the script writer with every script job. It is craft, not content: nothing in it belongs to any show.
+ *  From the story spine (Kenn Adams), "so or but, never and then" (Parker and Stone), three tries and a refrain (picture books), and what studies of
+ *  preschool TV found: children copy what they see most, learn from what is shown, and answer when they are asked. */
+export const STORY = `HOW WE WRITE A STORY. Do these steps in this order.
+1. READ FIRST. get_episode for the pitch and the length. good_to_know: the show's own story guide if it has one, and "How we write a story". get_character for everyone in it. If the show has a story guide, its beats and rules win, and these steps are how you fill them.
+2. THE STORY CARD, before any line of script. Work out: who leads it (a child, never a grown-up). What they WANT today, something we can see. What they NEED to learn, as one short line a five year old can repeat: that is the lesson. How they get it wrong first. What happens if they fail, in a way a child feels, like a sad friend or a broken promise. One line that comes back three times (the refrain). Two things we see early that come back at the end.
+3. THE STORY IN 8 LINES, starting with exactly these words: Once upon a time... / Every day... / But one day... / Because of that... / Because of that... / Because of that... / Until finally... / And ever since then...
+Every "Because of that" starts with something the lead DID in the line before. Test each link: put "and then" between the two lines. If it still reads fine, the link is broken, so change what happens, not the wording. Between any two things that happen there is a "so" or a "but", never an "and then".
+4. THE CHAIN.
+- Three tries. Each is bigger and funnier than the last, each fails for a reason, and each failure leaves a clue. The fix at the end uses those clues.
+- Luck may start the trouble. Luck never ends it. Nobody walks in with the answer, and nothing fixes itself.
+- The lead fixes it themselves, by doing the hard or the kind thing. A grown-up or a friend may say one honest thing. They do not solve it.
+- One story, no second plot. If a scene can be cut and the 8 lines still work, cut it.
+5. FOR SMALL CHILDREN.
+- Show the right thing longer than the wrong thing. Children copy what they see most, so the mistake is short and funny, and the trying and the fixing get the time.
+- Show the lesson happen, then let one character say it once, in a child's words. No speeches. Nobody explains a feeling they can show.
+- Fun first: the game or the adventure earns the quiet moment. The quiet moment comes once, near the end, and it is short.
+- Ask the children watching a real question two to four times, where they can know the answer, and leave a pause after it.
+- Short lines, one idea in a line, words a five year old knows. Funny for the whole family, with nothing that needs a grown-up joke to work.
+6. THE SHAPE, for the length asked. The start (who, what they want, what goes wrong) is about a fifth. The three tries are about half. The lowest moment, the fix and the last laugh are the rest. Bring the refrain back at the end, a little changed, and finish on a laugh or a warm picture.
+7. THEN THE SCRIPT, scene by scene. In every scene someone wants something, something is in the way, and the ending pushes into the next scene.`;
+/** What the checker does with a script: it retells it, so a story that does not hold together cannot pass on good manners alone. */
+const SCRIPT_CHECK = (c: string) => `Before saving, give the finished script, and nothing else (not your 8 lines, not the pitch), to ${c}. Ask it for six things: (a) the story retold in the 8 lines, from the script alone; (b) every place where one thing does not cause the next, an "and then"; (c) who fixes the problem, and how; (d) the lesson in one line, where it is shown and where it is said; (e) the spoken words counted against the length; (f) a parent's read: facts right, calm, nothing unsafe. It is bad if its 8 lines do not match yours, if any link is an "and then", if luck or somebody else fixes it, if the wrong behavior gets more time than the right one, or if it runs long. Fix what it finds and check again, twice at most.`;
 const CHECKER = "the checker: a second fresh agent that has not seen the prompt and did not make this (the saved agent named checker, if you have it)";
 /** How strict the checker is. A retry costs minutes and credits, so it is kept for what someone watching would notice. */
 const BAR = "It says bad only for something a child or a parent would notice, or that breaks the story: someone who looks wrong (hands, eyes, colors, clothes), someone missing, doubled or extra, letters or logos, anything scary, or a picture the shot cannot start from. Small things in the background (where a bench stands, a patch of grass, a slightly different fence) are not a reason: it says good and lists them as notes, and you pass the notes to finish_take in why so the next one does better.";
@@ -440,11 +512,11 @@ async function stepText(env: WorkEnv, me: Member, id: string, picture: (f: View)
     const who = str(rc.outName, 80), toN = str(rc.toName, 80), part = toN ? `${toN} takes their part${rc.to ? ` (read get_character for ${toN})` : `. ${toN} is new, so the story has to say who they are`}` : "Nobody takes their part: cut what they say and do, and give a line to someone who is already in the scene only where the story needs it";
     const depth = rc.how === "deep" ? "The story may be reworked around this, with the same lesson and about the same length." : "Change as little as possible: keep every scene, the lesson and the jokes, and keep each line that has nothing to do with them word for word.";
     const said = str(rc.note, 600) ? `\nThe person also said: ${str(rc.note, 600)}` : "";
-    if (rc.step === "script" && docs.some((d) => d.kind === "line")) return `DO THIS NEXT for ${T}: write the script again without ${who} (no credits).\n${hand("script")}A person took ${who} out of this episode in the Workhouse. ${who} stays a character and stays in every other episode.\n${part}.\n${depth}${said}\n${long}Read the script with get_episode first. ${who} must not talk, be seen or be named anywhere in the new script, whatever the pitch says. Before saving, have ${CHECKER} read it the way a parent would, and check that ${who} is gone. Then save_script with replace true: the old lines go to the trash, so nothing is lost. Then call next_step again.`;
+    if (rc.step === "script" && docs.some((d) => d.kind === "line")) return `DO THIS NEXT for ${T}: write the script again without ${who} (no credits).\n${hand("script")}A person took ${who} out of this episode in the Workhouse. ${who} stays a character and stays in every other episode.\n${part}.\n${depth}${said}\n${long}Read the script with get_episode first. ${who} must not talk, be seen or be named anywhere in the new script, whatever the pitch says. Write the story in 8 lines again first, since taking someone out changes what causes what:\n${STORY}\n${SCRIPT_CHECK(CHECKER)} Have it check that ${who} is gone too. Then save_script with replace true, spine and lesson: the old lines go to the trash, so nothing is lost. Then call next_step again.`;
     if (rc.step === "board" && list.length) return `DO THIS NEXT for ${T}: redo the storyboard without ${who} (no credits).\n${hand("board")}A person took ${who} out of this episode${docs.some((d) => d.kind === "line") ? " and the script was written again" : ""}. ${part}.${said}\n${long}Read get_episode: the shots are still the old ones. Send the whole storyboard again with save_shots and replace true. A shot that still fits goes in exactly as it was, word for word (what we see, the line, the seconds), with its prompt, cast, place and setup: then it keeps its picture and its clip. Change or drop every shot with ${who}, and take ${who} out of every cast list and prompt. The old shots go to the trash, so nothing is lost. Then call next_step again.`;
     if (rc.step === "wire" && e.data.wire) return `DO THIS NEXT for ${T}: make the rough cartoon again without ${who} (no credits).\n${hand("wire")}A person took ${who} out of this episode. The script and the storyboard are new, and the rough cartoon still shows the old story. Read wireframe_guide, follow the new script and storyboard, and use save_wireframe (the version before is kept). ${who} is not in it. Then call next_step again.`;
   }
-  if (!e.data.script && !docs.some((d) => d.kind === "line")) return `DO THIS NEXT for ${T}: write the script (step 1 of 6, no credits).\n${hand("script")}${long}${mins ? `That is about ${Math.round(mins * 50)} to ${Math.round(mins * 70)} spoken words, with pauses. ` : "No length was picked for this one. If the person is there, ask how long it should be and save it with save_episode. If nobody is, write what the story needs and say how long it runs. "}Read get_episode, good_to_know and get_character for everyone in it. Before saving, have ${CHECKER} read it the way a parent would: one lesson, facts right, calm, nothing unsafe, and short enough to say in the time. Fix what it finds. Then save_script. Then call next_step again.`;
+  if (!e.data.script && !docs.some((d) => d.kind === "line")) return `DO THIS NEXT for ${T}: write the script (step 1 of 6, no credits).\n${hand("script")}${long}${mins ? `That is about ${Math.round(mins * 50)} to ${Math.round(mins * 70)} spoken words, with pauses. ` : "No length was picked for this one. If the person is there, ask how long it should be and save it with save_episode. If nobody is, write what the story needs and say how long it runs. "}\n${STORY}\n${SCRIPT_CHECK(CHECKER)}\nThen save_script with spine (your 8 lines, one in each entry), lesson (the one line) and the scenes. It does not take a script without them. Then call next_step again.`;
   // Someone new in the script gets a page first, so the storyboard can use their look. Once a plan was approved, nothing new is slipped in.
   // After that only when a person asks for it on the episode (castAskAt), so nobody's approved plan grows by itself.
   const chars = await castOf(env, e.show_id), odd = !runOf(e) || e.data.castAskAt ? strangers(docs, list, chars, e) : [];
@@ -454,7 +526,7 @@ async function stepText(env: WorkEnv, me: Member, id: string, picture: (f: View)
     if (hit.length) return `WAITING FOR A PERSON on ${T}. ${hit.join(", ")} ${hit.length === 1 ? "has a character page" : "have character pages"} in the trash, and the script or the shots still use ${hit.length === 1 ? "that name" : "those names"}. Make no new page and no picture for ${hit.length === 1 ? "that name" : "those names"}. A person decides on the episode in the Workhouse, under Characters in this episode: bring the page back, or say it is not a character. Tell them that.`;
   }
   if (odd.length) return `DO THIS NEXT for ${T}: give the new characters a page (no credits).\n${hand("cast")}These names are in the script or the shots and have no character page: ${odd.join(", ")}.\nFor each one we will see on screen, use save_character with episode_id ${id}: the name exactly as it is written here, who they are, how they sound, and their look as a prompt, in the words the cast pages use (read look_guide and get_character for two or three of the cast). ${runOf(e) ? `No pictures in this job. This plan is already approved and a person asked for these pages on the episode, so their pictures come next, inside the limit that is already approved, and a person approves each look before anyone animates them. Clips that are already made stay as they are.` : "No pictures yet: a picture is made after the person approves the plan, and a person approves each look before anyone animates them."}\nIf a name is not someone new we will see (a narrator, a crowd, or another name for someone who already has a page), make no page and pass the name to save_episode in skip_names.\nEvery name above has to end up with a page or in skip_names, or this job comes back. Then call next_step again.`;
-  if (!list.length) return `DO THIS NEXT for ${T}: make the storyboard (step 2 of 6, no credits).\n${hand("board")}${long}${mins ? `The seconds of all the shots should add up to that, give or take a tenth. ` : ""}Read the script and look_guide. Split it into shots of 4 to 30 seconds: talking scenes as steady shots that hold one framing for up to 30 seconds, quick shots of 4 to 6 seconds for songs and pretend-play. Give every shot what we see, the line or lines, the seconds, a full prompt, its cast, its place, and its setup: a short name for the framing, in the same words for every shot that keeps that framing in that place (such as "two of them at the box"), so those shots can share one start picture. Use save_shots. Then call next_step again.`;
+  if (!list.length) return `DO THIS NEXT for ${T}: make the storyboard (step 2 of 6, no credits).\n${hand("board")}${long}${mins ? `The seconds of all the shots should add up to that, give or take a tenth. ` : ""}Read the script and look_guide. ${str(e.data.spine, 20) ? "The story in 8 lines is at the top of get_episode: every shot serves one of those lines, and a shot that serves none is left out. " : ""}Split it into shots of 4 to 30 seconds: talking scenes as steady shots that hold one framing for up to 30 seconds, quick shots of 4 to 6 seconds for songs and pretend-play. Give every shot what we see, the line or lines, the seconds, a full prompt, its cast, its place, and its setup: a short name for the framing, in the same words for every shot that keeps that framing in that place (such as "two of them at the box"), so those shots can share one start picture. Use save_shots. Then call next_step again.`;
   if (!e.data.wire) return `DO THIS NEXT for ${T}: make the wireframe (step 3 of 6, no credits).\n${hand("wire")}Read wireframe_guide, follow the script and the storyboard, and use save_wireframe. The storyboard runs ${mmss(list.reduce((n, s) => n + Math.max(SHORTEST, Number(s.data.secs) || SHORTEST), 0))}${mins ? `, and the person asked for about ${mmss(mins * 60)}. If those are more than a tenth apart, say so in what you report` : ""}. Then call next_step again.`;
   const lanes = lanesOf(e), everyNote = str(e.data.previewNote, 1000) ? `For every picture of this episode the person asked for this, so do it: ${str(e.data.previewNote, 1000)}\n` : "";
   const early = !runOf(e), wantPrev = early || !!e.data.previewsAskAt;
@@ -529,7 +601,7 @@ async function stepText(env: WorkEnv, me: Member, id: string, picture: (f: View)
   const jobsFor = async (s: View): Promise<Job[]> => {
     const names = (Array.isArray(s.data.cast) ? s.data.cast : []).map(String), cast = names.length ? (await env.DB.prepare("SELECT * FROM work_docs WHERE deleted = 0 AND kind = 'character' AND (show_id IS ? OR id IN (SELECT value FROM json_each(?)))").bind(e.show_id, JSON.stringify(names)).all<Doc>()).results.map(view) as View[] : [];
     const mine = cast.filter((c) => names.some((n) => isChar(c, n))), refs: string[] = [];
-    for (const c of mine) refs.push(`- ${titleOf(c.data)}: ${c.data.prompt || "no look written yet"}${elOf(c, me.email) ? `\n  Higgsfield character element: ${elOf(c, me.email)} (saved in this person's own Higgsfield, so reference it)` : ""}${c.data.cover ? `\n  Picture: ${await picture({ ...c, id: String(c.data.cover) })}` : ""}`);
+    for (const c of mine) refs.push(`- ${titleOf(c.data)}: ${c.data.prompt || "no look written yet"}${elOf(c, me.email) ? `\n  Higgsfield character element: ${elOf(c, me.email)} (saved in this person's own Higgsfield, so reference it)` : ""}${c.data.cover ? `\n  Picture: ${await picture({ ...c, id: String(c.data.cover) })}` : ""}${lockLine(c)}`);
     const shared = L.pic(s) ? undefined : setupPic(docs, id, setupOf(s));
     if (shared) { await save(env, me.email, await getDoc(env, s.id), { set: { file: shared.id } }); await bump(env).run(); }
     const secs = Math.max(SHORTEST, Number(s.data.secs) || SHORTEST), frame = L.pic(s) || shared, old = frame ? tries(s) : ftries(s), n = list.indexOf(s) + 1;

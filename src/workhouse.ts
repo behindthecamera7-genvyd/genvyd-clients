@@ -11,7 +11,7 @@
  */
 
 import { connectPage } from "./connect";
-import { approveRun, askCast, askPreviews, askRecast, markLook, markPreview, markShots, markStale } from "./engine";
+import { approveRun, askCast, askPreviews, askRecast, charLook, markLook, markPreview, markShots, markStale } from "./engine";
 import { canStart, recentJobs, startRoute } from "./start";
 
 export type WorkEnv = {
@@ -58,9 +58,9 @@ const MAX_IMPORT_PARTS = 13;
 export const KINDS = ["show", "episode", "line", "shot", "idea", "character", "prompt", "file", "task", "guide"];
 export const LABEL: Record<string, string> = { show: "show", episode: "episode", line: "script line", shot: "shot", idea: "idea", character: "character", prompt: "prompt", file: "file", task: "to-do", guide: "page" };
 /** Fields whose old wording is kept, so nobody's writing is ever lost. */
-const KEEP = ["script", "pitch", "prompt", "text", "about", "wire"];
+const KEEP = ["script", "pitch", "prompt", "text", "about", "wire", "spine"];
 /** Set by the server only. */
-const LOCKED = ["path", "parts", "size", "mime", "thumb", "yes", "no", "maker", "makerAt", "keep", "tweak", "toss", "run", "okFile", "okBy", "okAt", "redoWhy", "redoBy", "redoAt", "newIn", "lookBy", "lookAt", "lookWhy", "lookAskBy", "lookAskAt", "lookPicAt", "castAskBy", "castAskAt", "els", "elsNo", "previewOk", "previewOkAt", "previewWhy", "previewAskBy", "previewsNo", "previewSkip", "previewsAskBy", "previewsAskAt", "recast", "previewNote", "previewNoteBy", "previewNoteAt", "previewFix", "previewWas", "previewTouch"];
+const LOCKED = ["lockBy", "lockAt", "lockPic", "fixAsk", "fixAskBy", "fixAskAt", "lookNew", "lookNewPrompt", "lookNewBy", "lookNewAt", "lookWas", "lookTry", "path", "parts", "size", "mime", "thumb", "yes", "no", "maker", "makerAt", "keep", "tweak", "toss", "run", "okFile", "okBy", "okAt", "redoWhy", "redoBy", "redoAt", "newIn", "lookBy", "lookAt", "lookWhy", "lookAskBy", "lookAskAt", "lookPicAt", "castAskBy", "castAskAt", "els", "elsNo", "previewOk", "previewOkAt", "previewWhy", "previewAskBy", "previewsNo", "previewSkip", "previewsAskBy", "previewsAskAt", "recast", "previewNote", "previewNoteBy", "previewNoteAt", "previewFix", "previewWas", "previewTouch"];
 /** "I'm making this" lasts two days, so a forgotten one does not block the other person. */
 export const CLAIM_FOR = 2 * 24 * 3600_000;
 const IMPORT_HOSTS = ["d8j0ntlcm91z4.cloudfront.net", "d2ol7oe51mr4n9.cloudfront.net"];
@@ -339,6 +339,7 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
     if (act === "run") return json(await approveRun(env, me, d, b));
     if (act === "part") return json(await markShots(env, me, d, b));
     if (act === "look") return json(await markLook(env, me, d, b));
+    if (act === "charlook") return json(await charLook(env, me, d, b));
     if (act === "cast") return json(await askCast(env, me, d, b));
     if (act === "previews") return json(await askPreviews(env, me, d, b));
     if (act === "recast") return json(await askRecast(env, me, d, b));
@@ -509,9 +510,13 @@ async function state(env: WorkEnv, url: URL, me: Member, admin: boolean): Promis
   const rev = (revR.results[0] as { n: number }).n;
   const base = { rev, now: now(), me: { email: me.email, name: me.name, alerts: !!me.alerts, admin, view: me.view || "" }, mail: !!(env.CLIENT_NOTIFY_FROM && env.RESEND_API_KEY), members: memR.results };
   if (rev === known) return json({ ...base, same: true });
+  // A page that already has everything asks only for what changed since it looked. Every doc carries the number of the
+  // change that last touched it (set by a trigger), so this reads a handful of rows where it used to read them all.
+  const delta = known > 0 && known < rev && url.searchParams.get("d") === "1";
+  const DELTA_MAX = 400;
   const [docs, comments, votes, logs, takes, jobs, start, turns, lost] = await env.DB.batch([
     // "left" turns are jobs nobody came back to: not worth showing.
-    env.DB.prepare("SELECT * FROM work_docs WHERE deleted = 0 ORDER BY created_at"),
+    delta ? env.DB.prepare(`SELECT * FROM work_docs WHERE rev > ?1 ORDER BY created_at LIMIT ${DELTA_MAX + 1}`).bind(known) : env.DB.prepare("SELECT * FROM work_docs WHERE deleted = 0 ORDER BY created_at"),
     env.DB.prepare("SELECT * FROM (SELECT * FROM work_comments ORDER BY id DESC LIMIT 3000) ORDER BY id"),
     env.DB.prepare("SELECT * FROM work_votes"),
     env.DB.prepare("SELECT * FROM work_log ORDER BY id DESC LIMIT 60"),
@@ -523,8 +528,26 @@ async function state(env: WorkEnv, url: URL, me: Member, admin: boolean): Promis
     env.DB.prepare("SELECT id, show_id, data, updated_by, updated_at FROM work_docs WHERE deleted = 1 AND kind = 'character' ORDER BY updated_at DESC LIMIT 80"),
   ]);
   const gone = (lost.results as Doc[]).map((d) => { const x = JSON.parse(d.data) as Data; return { id: d.id, show_id: d.show_id, title: titleOf(x), aka: str(x.aka, 300), by: d.updated_by, at: d.updated_at }; });
+  const mine = (d: { kind: string; created_by: string; data: Data }) => d.kind !== "note" || d.created_by === me.email || d.data.to === me.email;
+  const rest = { comments: comments.results, votes: votes.results, log: logs.results, takes: takes.results, jobs: jobs.results, start: !!start.results.length, turns: turns.results, gone };
+  if (delta) {
+    const raw = docs.results as Doc[];
+    // Too much changed at once (a restore, a huge paste): the page loads everything, as before.
+    if (raw.length > DELTA_MAX) return json({ ...base, again: true });
+    const live = raw.filter((d) => d.deleted === 0).map(view), out = raw.filter((d) => d.deleted !== 0).map((d) => d.id);
+    // Whether an approval still fits its plan depends on the episode and its shots together, so those episodes are worked out whole.
+    const eps = [...new Set(raw.map((d) => (d.kind === "episode" ? d.id : d.kind === "shot" ? d.episode_id : null)).filter(Boolean) as string[])];
+    if (eps.length > 12) return json({ ...base, again: true });
+    for (const id of eps) {
+      const set = (await env.DB.prepare("SELECT * FROM work_docs WHERE id = ?1 AND deleted = 0 UNION ALL SELECT * FROM work_docs WHERE episode_id = ?1 AND deleted = 0 AND kind = 'shot'").bind(id).all<Doc>()).results.map(view);
+      markStale(set);
+      const e = set.find((d) => d.id === id); if (!e) continue;
+      const i = live.findIndex((d) => d.id === id); if (i >= 0) live[i] = e; else live.push(e);
+    }
+    return json({ ...base, delta: true, docs: live.filter(mine), out: [...out, ...live.filter((d) => !mine(d)).map((d) => d.id)], ...rest });
+  }
   const all = (docs.results as Doc[]).map(view); markStale(all);
-  return json({ ...base, docs: all.filter((d) => d.kind !== "note" || d.created_by === me.email || d.data.to === me.email), comments: comments.results, votes: votes.results, log: logs.results, takes: takes.results, jobs: jobs.results, start: !!start.results.length, turns: turns.results, gone });
+  return json({ ...base, docs: all.filter(mine), ...rest });
 }
 
 /** "Check this out": a note to one person, with the thing it is about. It waits at the top of their Workhouse until they open it. */
@@ -620,6 +643,8 @@ export const picksOf = (data: Data, who: (e: unknown) => string) => ([["keep", "
 export async function save(env: WorkEnv, email: string, d: Doc, b: Data): Promise<Response> {
   const cur = JSON.parse(d.data) as Data;
   const set = cleanData(b.set ?? {});
+  // A locked look stays as it is: nobody, and no Claude, changes the picture or the words of the look until a person unlocks it.
+  if (d.kind === "character" && cur.lockAt) for (const k of ["prompt", "cover"]) if (k in set && JSON.stringify(set[k] ?? "") !== JSON.stringify(cur[k] ?? "")) throw new Fail(409, `${String(cur.name || cur.title || "This character")}'s look is locked. Unlock it on the character's page to change it.`, { locked: true });
   const base = (b.base && typeof b.base === "object" ? b.base : {}) as Data;
   // Field by field: two people can work on the same episode at once, and only a clash on
   // the very same field stops and asks.
@@ -719,7 +744,7 @@ async function dropEntries(env: WorkEnv) {
   if (r.status === 404) { await mkdirs(env, DROP_DIR); return []; }
   if (!r.ok) throw new Fail(502, `The Synology answered ${r.status}. Is it online?`);
   const list = (await r.json()) as { name: string; type: string; size?: number }[];
-  const seen = await env.DB.prepare("SELECT json_extract(data, '$.path') AS p FROM work_docs WHERE kind = 'file' AND json_extract(data, '$.path') LIKE ?").bind(`${DROP_DIR}/%`).all<{ p: string }>();
+  const seen = await env.DB.prepare("SELECT json_extract(data, '$.path') AS p FROM work_docs WHERE deleted IN (0, 1, 2) AND kind = 'file' AND json_extract(data, '$.path') LIKE ?").bind(`${DROP_DIR}/%`).all<{ p: string }>();
   const have = new Set(seen.results.map((x) => x.p));
   return list.filter((e) => e.type === "file" && !/^[.@#]/.test(e.name) && e.name !== "Thumbs.db" && !have.has(`${DROP_DIR}/${e.name}`));
 }
@@ -847,11 +872,20 @@ async function workInbox(env: WorkEnv): Promise<void> {
   }
 }
 /** Everything people said or changed, in one file Claude can read. Notes between two people stay out of it. */
-async function workFeed(env: WorkEnv): Promise<void> {
+async function workFeed(env: WorkEnv, gap = 0): Promise<void> {
   const rev = (await env.DB.prepare("SELECT n FROM work_rev WHERE id = 1").first<{ n: number }>())?.n ?? 0;
   const old = await readText(env, `${FEED_DIR}/feedback.md`);
   if (old?.startsWith(`<!-- rev ${rev} -->`)) return;
-  const all = await exportAll(env);
+  // While people work, the file is written again at most every `gap`. The 15 minute run always brings it up to date.
+  const was = Number(/^<!-- rev \d+ --><!-- at (\d+) -->/.exec(old || "")?.[1] || 0);
+  if (gap && now() - was < gap) return;
+  // Only what the file prints: no trash, no old versions, no diary. It used to read every table whole.
+  const got = await env.DB.batch([
+    env.DB.prepare("SELECT * FROM work_members"), env.DB.prepare("SELECT * FROM work_docs WHERE deleted = 0 ORDER BY created_at"),
+    env.DB.prepare("SELECT * FROM (SELECT * FROM work_comments ORDER BY id DESC LIMIT 3000) ORDER BY id"), env.DB.prepare("SELECT * FROM work_votes"),
+    env.DB.prepare("SELECT * FROM (SELECT * FROM work_log ORDER BY id DESC LIMIT 120) ORDER BY id"),
+  ]);
+  const all = { tables: { work_members: got[0].results, work_docs: got[1].results, work_comments: got[2].results, work_votes: got[3].results, work_log: got[4].results } };
   const t = all.tables as unknown as { work_members: Member[]; work_docs: Doc[]; work_comments: { id: number; doc_id: string; email: string; body: string; timecode: number | null; done: number; created_at: number }[]; work_votes: { doc_id: string; email: string }[]; work_log: { email: string; text: string; created_at: number }[] };
   const docs = t.work_docs.filter((d) => d.deleted === 0 && d.kind !== "note").map(view);
   const by = new Map(docs.map((d) => [d.id, d]));
@@ -859,7 +893,7 @@ async function workFeed(env: WorkEnv): Promise<void> {
   const day = (n: number) => new Date(n - 7 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
   const one = (s: unknown) => String(s ?? "").replace(/\s*\n\s*/g, " / ").trim();
   const where = (id: string) => { const d = by.get(id); if (!d) return ""; const up = [d.episode_id, d.show_id].map((x) => x && by.get(x)).filter(Boolean).map((x) => titleOf((x as { data: Data }).data)); return `${titleOf(d.data)} (${LABEL[d.kind]}${up.length ? ", in " + up.join(", ") : ""}, id ${d.id})`; };
-  const out = [`<!-- rev ${rev} -->`, "# Workhouse feedback", `Written ${day(now())} Phoenix time. Words below were typed by the people in the Workhouse.`, ""];
+  const out = [`<!-- rev ${rev} --><!-- at ${now()} -->`, "# Workhouse feedback", `Written ${day(now())} Phoenix time. Words below were typed by the people in the Workhouse.`, ""];
   const files = docs.filter((d) => d.kind === "file");
   const names = (l: unknown) => (Array.isArray(l) ? l.map(who) : []).join(" and ");
   const judged = files.filter((f) => (f.data.no as unknown[])?.length || (f.data.yes as unknown[])?.length);
@@ -886,7 +920,7 @@ export async function workTick(env: WorkEnv, gap = 0): Promise<void> {
   if (!env.MEDIA_ORIGIN || now() - ticked < gap) return;
   ticked = now();
   await workInbox(env).catch((e) => console.error("workhouse inbox", e));
-  await workFeed(env).catch((e) => console.error("workhouse feed", e));
+  await workFeed(env, gap ? 10 * 60_000 : 0).catch((e) => console.error("workhouse feed", e));
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);

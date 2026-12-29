@@ -13,7 +13,7 @@ Client review portal for Genvyd. Separate from the marketing site (`genvyd-websi
   token, so only the Worker can read it. The Worker proxies media with Range support.
 - `public/`: plain HTML, CSS, JS. No build step. Hash routing.
 - `migrations/`: D1 schema. `npm run deploy` applies migrations then deploys.
-  0002 campaigns, 0003 item_tags, 0004 notify_state, 0005 files/views/email_alerts, 0006 members.welcomed_at, 0007 hidden, 0008 copy_items/copy_campaigns, 0009 rebuilds item_status to allow the 'rejected' (No) status, 0010 copy_items.ad_path/source + copy_imports, 0011 file_ids/file_renames + comments.parent_id, 0012 copy_items.card, 0013 campaign_summaries + campaign_events (append only), 0014 campaign_summaries.covered, 0015 results_views, 0016 invoices + portal_settings, 0017 invoices.stripe_* + stripe_state, 0018 files.held/released_at/released_by, 0019 to 0026 Workhouse. All keep existing data.
+  0002 campaigns, 0003 item_tags, 0004 notify_state, 0005 files/views/email_alerts, 0006 members.welcomed_at, 0007 hidden, 0008 copy_items/copy_campaigns, 0009 rebuilds item_status to allow the 'rejected' (No) status, 0010 copy_items.ad_path/source + copy_imports, 0011 file_ids/file_renames + comments.parent_id, 0012 copy_items.card, 0013 campaign_summaries + campaign_events (append only), 0014 campaign_summaries.covered, 0015 results_views, 0016 invoices + portal_settings, 0017 invoices.stripe_* + stripe_state, 0018 files.held/released_at/released_by, 0019 to 0028 Workhouse. All keep existing data.
 
 ## Roles
 
@@ -615,6 +615,33 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   went quiet. Stop also stops the spending on that episode. This is the only allowed way to use a Claude plan from here: never ask for a Claude login or key.
 - Places: each `data.place` in the shots (none = "the main place") gets one picture first, inside the same spending limit (a take with `place`).
 - `work_rev` goes up on every change; open pages poll `state?rev=` every 12 seconds.
+- Light reads (migration 0028; D1's free plan counts every row read): triggers stamp `work_docs.rev` = `work_rev` + 1 on every insert and update, so no
+  write can forget it. A page loads everything once, then asks `state?rev=<its rev>&d=1` and gets only docs with a higher `rev` (`delta: true`, `docs`,
+  `out` = ids that left: trashed, or a note that is not theirs) and merges them in `sync()`. Episodes touched by a changed shot come whole, so `run.stale`
+  is right (`markStale()` on that episode's own docs). More than 400 changed docs or 12 episodes answers `again: true` and the page loads everything;
+  it also does so every 30 minutes. After its own click a page asks from one step back, so comments, hearts and takes are fresh. `load()` in engine.ts
+  and the connector's episode reads use the index `work_docs_ep (episode_id, deleted)`. `workFeed()` reads only what it prints (it used to read every
+  table whole) and, on page polls, writes at most every 10 minutes (`<!-- at T -->` in its first line); the 15 minute run always writes.
+  Never add a query on `work_docs` that cannot use `work_docs_live`, `work_docs_ep`, `work_docs_rev` or the id.
+- A page left open keeps the old work.js: `siteCheck()` looks at the ETag of `/workhouse/work.js` every 4 minutes and when the page comes to the front,
+  and shows one bar, "The Workhouse was updated", with Reload (`.newbar`). It never reloads by itself.
+- How a story is written (engine.ts `STORY`, `SCRIPT_CHECK`; connect.ts `save_script`): the script job carries the method (a story card, then the story
+  in 8 lines: Once upon a time / Every day / But one day / Because of that x3 / Until finally / And ever since then, every link caused by what the lead
+  did, three tries, the lead fixes it, show the right thing longer than the wrong one, say the lesson once). The show's own story guide in Good to know
+  wins on beats and rules. The checker gets the script alone and retells it in 8 lines; an "and then" is a fail. `save_script` refuses a script that starts
+  or starts over (`replace`) without `spine` (7 to 10 lines with those starters) and `lesson`; they are kept as `data.spine` (older wording kept) and
+  `data.lesson`, shown by `storyBox()` on the episode and at the top of `get_episode`, and the storyboard job says every shot serves one of the lines.
+  Adding scenes to a script that exists needs neither. The method is craft only: never put a show's stories or characters in it.
+- One character's look (engine.ts `charLook()`, `saveNewLook()`, `lockLine()`; page `lookBox()`, `lookSheet()`, `lockTag()`): `POST doc/:id/charlook`
+  {v: ask / "" / use / again / keep / lock / unlock, note}. Ask saves the words (`fixAsk`, `fixAskBy`, `fixAskAt`) and the page opens a Claude chat
+  (`lookAsk()`; free pictures only work in a chat) that makes ONE picture from the main picture and saves it with `save_character` (`character_id`,
+  `new_look`, `prompt`, `model`); refused when nobody asked or the look is locked. It waits as `lookNew` (+ `lookNewPrompt`, `lookNewBy`, `lookNewAt`)
+  next to the old one: Use the new one (cover and prompt change together, `lookWas` keeps the old cover id, the old words go to `work_versions`, and
+  `els` / `elsNo` / `element` / `elementBy` are cleared so each person's Claude saves the Higgsfield element again from the new picture), Try again
+  (new words) or Keep the old one. Lock (`lockBy`, `lockAt`, `lockPic`; needs a main picture and no new look waiting): `save()` refuses a change to
+  `prompt` or `cover` (409, `locked: true`), no change can be asked or saved, `get_character` and every picture job say LOCKED LOOK, and the lock tag
+  shows on the page, the cast list and the episode. Elements can still be saved for a locked character. All of these fields are server only. Nothing is
+  ever deleted: every tried picture stays in the character's Pictures.
 - This repo is public: never commit scripts, characters, pictures or people's emails here. Content is loaded
   with a starter pack file (`{ app: "workhouse-starter", docs, files, covers }`), safe to load twice.
 
