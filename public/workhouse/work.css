@@ -374,3 +374,4 @@ body.one #bar{gap:8px}#bar .logo span{white-space:nowrap}
 .sstate{font-size:13px;font-weight:700;border-radius:99px;padding:3px 10px;background:var(--fill2);white-space:nowrap}.sstate.ok{background:var(--ok);color:var(--bg)}.sstate.redo{background:var(--sun);color:#1a1228}.sstate.ready{outline:2px solid var(--sun);outline-offset:-2px}
 .fixes{margin:0;padding-left:18px;display:grid;gap:4px}.watch .stage video{width:100%;max-height:60vh;border-radius:14px;background:#000}.shotdots{gap:6px}.shotdot{min-width:40px;min-height:40px;border-radius:12px;border:0;background:var(--fill2);color:inherit;font-weight:700;cursor:pointer}.shotdot[aria-pressed=true]{background:var(--sun);color:#1a1228}
 @media(max-width:899px){.sec{padding:12px}.sec>.row{width:100%}}
+.lenrow{background:var(--bg);border-radius:14px;padding:8px 8px 8px 14px}.lenother label{display:grid;gap:6px}.lenother input{width:100%}

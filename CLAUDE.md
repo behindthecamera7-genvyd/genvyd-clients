@@ -545,6 +545,12 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   only: `okFile` (the clip that was approved, so a new clip needs a new look), or `redoWhy` / `redoBy` / `redoAt`. A change is only written down: a shot with `redoWhy` is
   covered only by an OK given after it was asked (`covered()`), so a remake always has its own yes with a price (`fixSheet()`, panel "CHANGES ASKED"). The cut is not held
   back for approvals; when changed clips are newer than the cut, `next_step` asks for the cut again as a new version (`cutBehind()` on the page).
+  Length: `data.mins` on an episode is how long the person wants the story, in minutes (`lengthSheet()` on the page: a short, one part, a full episode, or any number; the
+  connector's `start_episode`, `save_episode` and `save_concept` take `minutes`). The script, storyboard and wireframe jobs carry it, and the page says so when the storyboard
+  misses it by more than 15%. Long takes: shots run 4 to 30 seconds, talking scenes as steady shots. Setups: shots with the same `data.setup` in the same place share one start
+  picture (`setupOf()`, `setupPic()`; the picture's file carries `setup`), so `next_step` hands the second shot the same picture for free and the estimates count one picture
+  per setup (`framesLeft()`). A change a person asked for always gets a picture of its own. Theme: the editor's job starts with the show's theme when there is one
+  (`themeOf()`: a file saved as an intro, or the finished video of an intro episode in that show), so it is made once.
 - Start here (`src/start.ts`, migration 0024): a button runs the person's own Claude in the background. Each person saves one task in their Claude account
   with an API trigger and puts its Fire URL and token in People and settings (`startBox()`). `POST start/go` writes the request to `work_jobs`, then calls that URL;
   the task reads it back with the connector's `next_request` and says how it goes with `report` (`jobBar()` shows it). The token is AES-GCM encrypted with a key made

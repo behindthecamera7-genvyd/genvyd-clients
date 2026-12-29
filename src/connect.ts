@@ -201,6 +201,8 @@ type Args = Record<string, unknown>;
 type Out = string | { text: string; image?: { data: string; mimeType: string } };
 type Tool = { title: string; description: string; write?: boolean; props: Record<string, unknown>; need?: string[]; run: (env: WorkEnv, me: Member, a: Args) => Promise<Out> };
 const S = (description: string, extra: object = {}) => ({ type: "string", description, ...extra });
+/** A length in minutes of story, or 0 when none was given. */
+const lenOf = (v: unknown) => { const m = Number(v); return m >= 0.5 && m <= 60 ? Math.round(m * 2) / 2 : 0; };
 const more = { more: { type: "integer", description: "If an answer ends with 'more: N', call again with that number to read on." } };
 
 async function mcp(req: Request, env: WorkEnv): Promise<Response> {
@@ -298,7 +300,7 @@ const TOOLS: Record<string, Tool> = {
     async run(env, _me, a) {
       const e = await need(env, a.episode_id, "episode"), all = await rows(env, "episode_id = ? ORDER BY created_at", e.id), cast = new Map((await rows(env, "kind = 'character'")).map((c) => [c.id, titleOf(c.data)])), of = (k: string) => all.filter((d) => d.kind === k), who = await names(env);
       const script = of("line").length ? scriptText(of("line"), cast) : String(e.data.script || "");
-      return `# ${head(e)}\nStage: ${e.data.stage || "Idea"}\n${part("Pitch", e.data.pitch)}\n## Script\n${script || "None yet."}\n\n## Storyboard\n${of("shot").filter((s) => !s.data.aside).sort(byOrd).map((s, i) => `${i + 1}. [id ${s.id}] ${s.data.what || ""}${s.data.line ? ` | Line: ${s.data.line}` : ""}${s.data.secs ? ` | ${s.data.secs} seconds` : ""}${s.data.file ? ` | picture id ${s.data.file}` : " | needs a picture or clip"}${s.data.redoWhy ? ` | CHANGE ASKED by ${who(s.data.redoBy)}: ${s.data.redoWhy}` : s.data.okFile && s.data.okFile === s.data.file ? " | approved" : ""}${s.data.maker && s.data.status === "Making it" && Number(s.data.makerAt) > now() - CLAIM_FOR ? ` | ${who(s.data.maker)} is making this now` : ""}${s.data.prompt ? `\n   Prompt: ${s.data.prompt}` : ""}`).join("\n") || "No shots yet."}\n\n## Files\n${of("file").map((f) => `- ${head(f)}, ${f.data.type || "file"}`).join("\n") || "None."}\n${await said(env, e.id)}\n## Wireframe\n${e.data.wire || "None yet."}`;
+      return `# ${head(e)}\nStage: ${e.data.stage || "Idea"}\n${lenOf(e.data.mins) ? `Length asked for: about ${lenOf(e.data.mins)} minutes of story\n` : ""}${part("Pitch", e.data.pitch)}\n## Script\n${script || "None yet."}\n\n## Storyboard\n${of("shot").filter((s) => !s.data.aside).sort(byOrd).map((s, i) => `${i + 1}. [id ${s.id}] ${s.data.what || ""}${s.data.line ? ` | Line: ${s.data.line}` : ""}${s.data.secs ? ` | ${s.data.secs} seconds` : ""}${s.data.setup ? ` | setup: ${s.data.setup}` : ""}${s.data.file ? ` | picture id ${s.data.file}` : " | needs a picture or clip"}${s.data.redoWhy ? ` | CHANGE ASKED by ${who(s.data.redoBy)}: ${s.data.redoWhy}` : s.data.okFile && s.data.okFile === s.data.file ? " | approved" : ""}${s.data.maker && s.data.status === "Making it" && Number(s.data.makerAt) > now() - CLAIM_FOR ? ` | ${who(s.data.maker)} is making this now` : ""}${s.data.prompt ? `\n   Prompt: ${s.data.prompt}` : ""}`).join("\n") || "No shots yet."}\n\n## Files\n${of("file").map((f) => `- ${head(f)}, ${f.data.type || "file"}`).join("\n") || "None."}\n${await said(env, e.id)}\n## Wireframe\n${e.data.wire || "None yet."}`;
     },
   },
   get_character: {
@@ -368,14 +370,14 @@ const TOOLS: Record<string, Tool> = {
     run: (env, me, a) => nextStep(env, me, str(a.episode_id, 48), (f) => linkFor(env, f.id)),
   },
   start_episode: {
-    title: "Turn a picked concept into an episode", description: "Makes the episode for a concept from get_ideas, with its plot, lesson and jokes as the pitch. Then use next_step. If not everyone kept it, ask the person and pass anyway: true.", write: true, need: ["idea_id"], props: { idea_id: S("Concept id from get_ideas"), anyway: { type: "boolean", description: "The person asked for this one even though not everyone kept it" } },
+    title: "Turn a picked concept into an episode", description: "Makes the episode for a concept from get_ideas, with its plot, lesson and jokes as the pitch. Then use next_step. If not everyone kept it, ask the person and pass anyway: true.", write: true, need: ["idea_id"], props: { idea_id: S("Concept id from get_ideas"), minutes: { type: "number", description: "How long the person wants it, in minutes of story. Ask them if they have not said." }, anyway: { type: "boolean", description: "The person asked for this one even though not everyone kept it" } },
     async run(env, me, a) {
       const d = await need(env, a.idea_id, "idea"), was = d.data.used ? (await rows(env, "id = ? AND kind = 'episode'", str(d.data.used, 48)))[0] : null;
       if (was) return `It already is an episode: ${head(was)}. Use next_step with that id.`;
       const n = (await env.DB.prepare("SELECT COUNT(*) AS n FROM work_members").first<{ n: number }>())?.n || 1;
       if (a.anyway !== true && (!Array.isArray(d.data.keep) || d.data.keep.length < n)) throw new Fail(409, "Not everyone kept this one yet. Ask the person if they want to start it anyway.");
       const id = newId(), pitch = [str(d.data.text, 5000), ...([["lesson", "What kids learn"], ["funny", "The funny part"], ["join", "Kids join in"], ["cast", "Who's in it"]] as const).map(([k, t]) => (d.data[k] ? `${t}: ${d.data[k]}` : ""))].filter(Boolean).join("\n\n");
-      await insert(env, me.email, { id, kind: "episode", show_id: d.show_id, episode_id: null, deleted: 0, data: { title: titleOf(d.data), pitch, type: "episode", stage: "Script" } }).run();
+      await insert(env, me.email, { id, kind: "episode", show_id: d.show_id, episode_id: null, deleted: 0, data: { title: titleOf(d.data), pitch, type: "episode", stage: "Script", ...(lenOf(a.minutes) || lenOf(d.data.mins) ? { mins: lenOf(a.minutes) || lenOf(d.data.mins) } : {}) } }).run();
       await save(env, me.email, await getDoc(env, d.id), { set: { used: id } });
       await env.DB.batch([wrote(env, me, id, `started the episode "${titleOf(d.data)}"`), bump(env)]);
       return `Started "${titleOf(d.data)}" [id ${id}]. Now use next_step with that id.`;
@@ -402,10 +404,10 @@ const TOOLS: Record<string, Tool> = {
     },
   },
   change_shot: {
-    title: "Change one shot", description: "Changes what we see, the line, seconds, prompt or cast of one storyboard shot. Changing anything but the prompt or cast after the plan was approved means it has to be approved again.", write: true, need: ["shot_id"], props: { shot_id: S("Shot id"), what: S("What we see"), line: S("The line"), seconds: { type: "number", description: "How long" }, prompt: S("The full prompt"), place: S("Where it is"), cast: { type: "array", items: { type: "string" }, maxItems: 12, description: "Names of the characters in it" } },
+    title: "Change one shot", description: "Changes what we see, the line, seconds, prompt or cast of one storyboard shot. Changing anything but the prompt or cast after the plan was approved means it has to be approved again.", write: true, need: ["shot_id"], props: { shot_id: S("Shot id"), what: S("What we see"), line: S("The line"), seconds: { type: "number", description: "How long" }, prompt: S("The full prompt"), place: S("Where it is"), setup: S("The name of its framing"), cast: { type: "array", items: { type: "string" }, maxItems: 12, description: "Names of the characters in it" } },
     async run(env, me, a) {
       const s = await need(env, a.shot_id, "shot"), set: Data = {};
-      for (const k of ["what", "line", "prompt", "place"] as const) if (typeof a[k] === "string") set[k] = str(a[k], 20_000);
+      for (const k of ["what", "line", "prompt", "place", "setup"] as const) if (typeof a[k] === "string") set[k] = str(a[k], 20_000);
       if (a.seconds !== undefined) set.secs = Math.min(600, Math.max(1, Number(a.seconds) || 4));
       if (Array.isArray(a.cast)) set.cast = a.cast.map((n) => str(n, 60)).filter(Boolean).slice(0, 12);
       if (!Object.keys(set).length) throw new Fail(400, "Nothing to change.");
@@ -436,9 +438,10 @@ const TOOLS: Record<string, Tool> = {
   },
   save_episode: {
     title: "Add or change an episode", description: "Makes a new episode, or changes the title, pitch or kind of one. Leave episode_id out to make a new one.", write: true,
-    props: { episode_id: S("Only to change an existing one"), show_id: S("Which show a new episode goes in"), title: S("Title"), pitch: S("What happens"), anyway: { type: "boolean", description: "Make it even though one with this name exists. Ask the person first." }, kind: S("episode, short or intro", { enum: ["episode", "short", "intro"] }) },
+    props: { episode_id: S("Only to change an existing one"), show_id: S("Which show a new episode goes in"), title: S("Title"), pitch: S("What happens"), minutes: { type: "number", description: "How long it should be, in minutes of story" }, anyway: { type: "boolean", description: "Make it even though one with this name exists. Ask the person first." }, kind: S("episode, short or intro", { enum: ["episode", "short", "intro"] }) },
     async run(env, me, a) {
       const set = cleanData(Object.fromEntries([["title", a.title], ["pitch", a.pitch], ["type", a.kind]].filter((x) => typeof x[1] === "string" && x[1])));
+      if (lenOf(a.minutes)) set.mins = lenOf(a.minutes);
       if (a.episode_id) { const e = await need(env, a.episode_id, "episode"); await save(env, me.email, (await getDoc(env, e.id)), { set }); return `Changed ${titleOf({ ...e.data, ...set })} [id ${e.id}]. ${SEE}`; }
       if (!set.title) throw new Fail(400, "A new episode needs a title.");
       const plain = (t: unknown) => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, ""), twin = a.anyway === true ? undefined : (await rows(env, "kind = 'episode'")).find((d) => plain(d.data.title) === plain(set.title));
@@ -477,11 +480,11 @@ const TOOLS: Record<string, Tool> = {
   },
   save_shots: {
     title: "Add storyboard shots", description: "Adds shots to the end of an episode's storyboard, each with what we see, the line, seconds, who is in it and the image or video prompt. replace: true puts the old shots in the trash first, so ask before using it.", write: true, need: ["episode_id", "shots"],
-    props: { episode_id: S("Episode id"), replace: { type: "boolean", description: "Start the storyboard over (old shots go to the trash)" }, shots: { type: "array", maxItems: 100, items: { type: "object", required: ["what"], properties: { what: S("What we see"), line: S("The line that is spoken (optional)"), seconds: { type: "number", description: "How long" }, prompt: S("Prompt for the picture or clip (optional)"), cast: { type: "array", items: { type: "string" }, maxItems: 12, description: "Names of the characters in this shot, spelled like their Workhouse page" }, place: S("Where it is, the same words every time, such as the kitchen") } } } },
+    props: { episode_id: S("Episode id"), replace: { type: "boolean", description: "Start the storyboard over (old shots go to the trash)" }, shots: { type: "array", maxItems: 100, items: { type: "object", required: ["what"], properties: { what: S("What we see"), line: S("The line that is spoken (optional)"), seconds: { type: "number", description: "How long" }, prompt: S("Prompt for the picture or clip (optional)"), cast: { type: "array", items: { type: "string" }, maxItems: 12, description: "Names of the characters in this shot, spelled like their Workhouse page" }, place: S("Where it is, the same words every time, such as the kitchen"), setup: S("A short name for the framing, the same words for every shot that keeps that framing in that place, so they share one start picture") } } } },
     async run(env, me, a) {
       const e = await need(env, a.episode_id, "episode"), old = await rows(env, "episode_id = ? AND kind = 'shot'", e.id);
       let ord = a.replace === true ? 0 : Math.max(0, ...old.map((l) => Number(l.data.ord) || 0));
-      const list = ((Array.isArray(a.shots) ? a.shots : []) as Args[]).slice(0, 100).filter((s) => str(s?.what)).map((s) => cleanData({ what: str(s.what, 2000), line: str(s.line, 2000), prompt: str(s.prompt, 20_000), secs: Math.min(600, Math.max(0, Number(s.seconds) || 4)), status: "To do", ord: ++ord, ...(str(s.place, 80) ? { place: str(s.place, 80) } : {}), ...(Array.isArray(s.cast) ? { cast: s.cast.map((n) => str(n, 60)).filter(Boolean).slice(0, 12) } : {}) }));
+      const list = ((Array.isArray(a.shots) ? a.shots : []) as Args[]).slice(0, 100).filter((s) => str(s?.what)).map((s) => cleanData({ what: str(s.what, 2000), line: str(s.line, 2000), prompt: str(s.prompt, 20_000), secs: Math.min(600, Math.max(0, Number(s.seconds) || 4)), status: "To do", ord: ++ord, ...(str(s.place, 80) ? { place: str(s.place, 80) } : {}), ...(str(s.setup, 80) ? { setup: str(s.setup, 80) } : {}), ...(Array.isArray(s.cast) ? { cast: s.cast.map((n) => str(n, 60)).filter(Boolean).slice(0, 12) } : {}) }));
       if (!list.length) throw new Fail(400, "There are no shots in that.");
       if (a.replace === true && old.length) await env.DB.prepare("UPDATE work_docs SET deleted = 1, updated_by = ?, updated_at = ? WHERE episode_id = ? AND kind = 'shot' AND deleted = 0").bind(me.email, now(), e.id).run();
       for (let i = 0; i < list.length; i += 25) await env.DB.batch(list.slice(i, i + 25).map((data) => insert(env, me.email, { id: newId(), kind: "shot", show_id: e.show_id, episode_id: e.id, deleted: 0, data })));
@@ -526,9 +529,9 @@ const TOOLS: Record<string, Tool> = {
   save_concept: {
     title: "Add an episode concept to pick from", write: true, need: ["title"],
     description: "Puts one episode concept on the Pick episodes page, where each person taps Keep, Tweak or Toss. Read get_ideas first: make more like what was kept, fix what people said about tweaks, never repeat a title. To rework one someone asked to tweak, pass its idea_id: it goes back up for a fresh vote.",
-    props: { title: S("Episode title a small child can say"), lesson: S("The one thing kids learn, in one sentence"), plot: S("What happens: the problem, the wrong guess, how the lesson fixes it"), funny: S("The running joke or the funniest moment"), join: S("The moment kids at home answer or do something"), cast: S("Which characters are in it"), show_id: S("Which show"), idea_id: S("Only to rework one that is already there") },
+    props: { title: S("Episode title a small child can say"), lesson: S("The one thing kids learn, in one sentence"), plot: S("What happens: the problem, the wrong guess, how the lesson fixes it"), funny: S("The running joke or the funniest moment"), join: S("The moment kids at home answer or do something"), cast: S("Which characters are in it"), minutes: { type: "number", description: "How long the episode should be, in minutes of story (optional)" }, show_id: S("Which show"), idea_id: S("Only to rework one that is already there") },
     async run(env, me, a) {
-      const data = { title: a.title, lesson: a.lesson, text: a.plot, funny: a.funny, join: a.join, cast: a.cast };
+      const data = { title: a.title, lesson: a.lesson, text: a.plot, funny: a.funny, join: a.join, cast: a.cast, ...(lenOf(a.minutes) ? { mins: lenOf(a.minutes) } : {}) };
       if (!a.idea_id) { if (!a.plot || !a.lesson) throw new Fail(400, "A new concept needs a lesson and a plot."); return addOne(env, me, "idea", a.show_id, { ...data, concept: "yes" }); }
       const d = await need(env, a.idea_id, "idea"), set = cleanData(Object.fromEntries(Object.entries(data).filter((x) => typeof x[1] === "string" && x[1])));
       await save(env, me.email, await getDoc(env, d.id), { set }); await pickIdea(env, me.email, await getDoc(env, d.id), { v: "again" });
