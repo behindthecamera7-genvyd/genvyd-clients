@@ -648,6 +648,13 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   picture with the front, three-quarter, side and back. A person sets it on the page (a normal save, refused while locked), or a Claude chat makes it
   from the main picture and saves it with `save_character` (`character_id`, `sheet`, `prompt`, `model`). `get_character`, every picture job and the
   Higgsfield element job (main picture first, the four angles second) pass it along. A new main picture clears it, since it shows the old look.
+  New character and the model (`newCharSheet()`, `PIC_MODELS`, `modelPick()`, `modelWords()`): every way to start a character (the Cast list, the +
+  menu, "Create character" on an episode) opens one sheet: name, who they are, how they look, and where the first picture comes from. "Claude draws it"
+  makes the page with an id from the browser, posts `charlook` ask and opens a Claude chat (`firstAsk()`); `saveNewLook()` makes a first picture the
+  cover at once when there is none (the words a person typed are kept). "I have my own" opens `ownPic()`. The same picker is in Change the look and in
+  the four angles sheet, remembered per job on the device (`wh-model-new` / `-change` / `-angles`). A free model is told `use_unlim true` and that the
+  price must be 0 credits; a paid one, or one typed in by name, must say the price and wait for a yes. Prices in `PIC_MODELS` are a snapshot with its
+  date on the page: check Higgsfield (`models_explore`, `estimate_image_cost`) before changing the list.
 - This repo is public: never commit scripts, characters, pictures or people's emails here. Content is loaded
   with a starter pack file (`{ app: "workhouse-starter", docs, files, covers }`), safe to load twice.
 

@@ -357,7 +357,7 @@
     const item = ([ic, t, sub, fn]) => h("button", { type: "button", onclick: run(fn) }, icon(ic), h("span", {}, h("strong", {}, t), h("span", { class: "sm muted" }, sub)));
     const d = modal(into ? `Add to ${title(into)}` : "Add something", [h("div", { class: "addgrid" }, [
       ["file", "Upload files", "Videos, pictures, songs", () => upload(c)], ["draw", "Drawing", "Sketch it right here", () => sketch(c)], ["idea", "Idea", "One line is plenty", () => add("idea")],
-      ["episode", "Episode", "Script, shots and files", () => add("episode")], ["character", "Character", "Look, voice and habits", () => add("character")], ["prompt", "Prompt", "Save one that worked", () => add("prompt")],
+      ["episode", "Episode", "Script, shots and files", () => add("episode")], ["character", "Character", "Look, voice and habits", () => newCharSheet()], ["prompt", "Prompt", "Save one that worked", () => add("prompt")],
       ["todo", "To-do", "For you or the crew", () => add("task")], ["send", "Note to someone", "Waits for them up top", () => tell(into?.kind === "show" ? null : into)], ["shows", "Show", "Start a whole new one", () => add("show")], ["book", "Good to know page", "Research, rules, how-tos", () => add("guide")],
     ].map(item))], { light: true });
   }
@@ -1219,7 +1219,7 @@
         e.data.recast ? null : ibtn("more", `More for ${title(c)}`, (ev) => menu(ev, [["file", "Open the character", () => go("character-" + c.id)], locked(c) ? ["unlock", "Unlock the look", () => unlockIt(c)] : ["draw", "Change the look", () => lookSheet(c)], !locked(c) && c.data.cover ? ["lock", "Lock this look", () => lockIt(c)] : null, ["back", "Remove from this episode", () => outSheet(e, x)]]))); };
     const usedAll = (x) => [x.shots ? `In ${count(x.shots, "shot")}` : "", x.lines ? `${x.shots ? "talks" : "Talks"} ${count(x.lines, "time")}` : ""].filter(Boolean).join(", ");
     const stray = (x) => { const g = goneChar(x.name, e); return h("div", { class: "castchip odd" }, h("span", { class: "cpic" }, "?"), h("span", { class: "stack grow" }, h("strong", {}, x.name), h("span", { class: "sm hfline bad" }, g ? "This character is in the trash" : "No character yet"), h("span", { class: "sm muted" }, g ? `${name(g.by)} moved it there ${ago(g.at)}. This episode still uses them. ${usedAll(x)}.` : `Claude would make them up fresh in every shot. ${usedAll(x)}.`),
-      h("span", { class: "row" }, g ? btn("Bring the character back", guard(async () => { await api(`doc/${g.id}/restore`, {}); await sync(true); toast(`${g.title} is back, with everything on the page.`); }), "small hot") : btn("Create character", () => add("character", { show_id: e.show_id, data: { name: x.name } }), "small hot"), btn("Not a character", guard(async () => { await api("doc/" + e.id, { set: { notCast: [...new Set([...(Array.isArray(e.data.notCast) ? e.data.notCast : []), x.name])] } }); await sync(true); }), "small")))); };
+      h("span", { class: "row" }, g ? btn("Bring the character back", guard(async () => { await api(`doc/${g.id}/restore`, {}); await sync(true); toast(`${g.title} is back, with everything on the page.`); }), "small hot") : btn("Create character", () => newCharSheet({ show_id: e.show_id, data: { name: x.name } }), "small hot"), btn("Not a character", guard(async () => { await api("doc/" + e.id, { set: { notCast: [...new Set([...(Array.isArray(e.data.notCast) ? e.data.notCast : []), x.name])] } }); await sync(true); }), "small")))); };
     const lostN = odd.filter((x) => goneChar(x.name, e)).length;
     const n = fresh.length + rest.length + odd.length, any = rest.length + fresh.length > 0;
     return h("section", { class: "stack castsec" }, h("div", { class: "row end" }, h("h2", {}, "Characters in this episode"), h("span", { class: "muted sm" }, wait ? `${count(wait, "look")} to approve` : odd.length ? `${odd.length} with no character` : count(n, "character"))),
@@ -1685,7 +1685,7 @@
             return groups.map(([t, x]) => (t && groups.length > 1 ? sect(t, null, cards(x)) : cards(x)));
           } });
       },
-      characters: () => (l.characters.length ? listTools(base + "chars", l.characters, { tab: "characters", find: "Search characters", sorts: ["oldest", "name", "newest", "changed", "liked"], more: [all && showFilter], buttons: btn([icon("plus"), "New character"], () => add("character"), "hot"), show: (list) => list.length && h("div", { class: "cards faces" }, list.map((c) => card(c, "#character-" + c.id, h("span", { class: "pic" }, charPic(c) || blank(c.show_id, "character")), {}, h("span", { class: "sm muted" }, c.data.role || ""), lockTag(c), doc(c.data.lookNew) ? h("span", { class: "sm hfline bad" }, "A new look to check") : null, h("span", { class: "sm hfline" + (elFor(c, S.me.email) ? " on" : "") }, c.data.newIn && !c.data.lookAt ? "New, look not approved yet" : elFor(c, S.me.email) ? "In your Higgsfield" : elNames(c, true).length ? `In ${andList(elNames(c, true))}'s Higgsfield` : c.data.element ? "In Higgsfield" : "Not in Higgsfield yet"), all && showTag(c.show_id)))) }) : [none("character", "Keep everyone's look, voice and habits here so they stay the same in every episode.", "New character", () => add("character"))]),
+      characters: () => (l.characters.length ? listTools(base + "chars", l.characters, { tab: "characters", find: "Search characters", sorts: ["oldest", "name", "newest", "changed", "liked"], more: [all && showFilter], buttons: btn([icon("plus"), "New character"], () => newCharSheet(), "hot"), show: (list) => list.length && h("div", { class: "cards faces" }, list.map((c) => card(c, "#character-" + c.id, h("span", { class: "pic" }, charPic(c) || blank(c.show_id, "character")), {}, h("span", { class: "sm muted" }, c.data.role || ""), lockTag(c), doc(c.data.lookNew) ? h("span", { class: "sm hfline bad" }, "A new look to check") : null, h("span", { class: "sm hfline" + (elFor(c, S.me.email) ? " on" : "") }, c.data.newIn && !c.data.lookAt ? "New, look not approved yet" : elFor(c, S.me.email) ? "In your Higgsfield" : elNames(c, true).length ? `In ${andList(elNames(c, true))}'s Higgsfield` : c.data.element ? "In Higgsfield" : "Not in Higgsfield yet"), all && showTag(c.show_id)))) }) : [none("character", "Keep everyone's look, voice and habits here so they stay the same in every episode.", "New character", () => add("character"))]),
       files() {
         if (!l.files.length) return [none("file", "Pictures, drawings, clips and finished episodes go here. You can also drop files anywhere on this page.", "Upload", () => upload(kit))];
         const own = (kind, k) => by(kind).filter((d) => l.files.some((f) => (k === "episode_id" ? f.episode_id : f.data[k]) === d.id)).sort((a, b) => nat(title(a), title(b))).map((d) => [d.id, title(d)]);
@@ -1967,17 +1967,64 @@
   // ---- one character's look: change it, then lock it -----------------------------
   const locked = (c) => !!(c && c.data.lockAt);
   const lockTag = (c) => (locked(c) ? h("span", { class: "locktag", title: `Look locked by ${name(c.data.lockBy || "")}` }, icon("lock"), "Locked") : null);
-  const lookAsk = (c) => `Use my Workhouse connector and my Higgsfield connector. Change how my character "${title(c)}" looks (character id ${c.id}). Read get_character for that id: it has what I asked for, the look and the main picture. Read look_guide. Make ONE new picture with nano_banana and use_unlim true, with the main picture as the reference picture. Change only what I asked for and keep everything else the same. Get the price first. It must be 0 credits: if it is not, tell me the price and stop. Then save it with save_character (character_id, new_look, prompt, model) and tell me it is ready on the character's page. Change nothing else in the Workhouse.`;
+  /** The picture models a person can pick for a character, with what each is good for. Prices were read from Higgsfield on December 29, 2026 and change:
+   *  Claude always gets the real price first, and anything that is not free waits for a yes. */
+  const PIC_MODELS = [
+    { id: "nano_banana", name: "Nano Banana", free: true, price: "Free in a Claude chat", tag: "Recommended", note: "What we use for the free preview pictures. Good at keeping a picture and changing only what you ask." },
+    { id: "seedream_v4_5", name: "Seedream 4.5", free: true, price: "Free in a Claude chat", note: "Also free. Sharper, and it takes more reference pictures. We have not tried it on our characters yet, so it is worth a test." },
+    { id: "nano_banana_3", name: "Nano Banana 3", res: "2k", price: "About 0.75 credits", note: "The newest. The most exact with reference pictures, for when the free ones keep missing." },
+    { id: "nano_banana_2", name: "Nano Banana 2", res: "2k", price: "About 2 credits", tag: "Matches the episodes", note: "What the paid start pictures of an episode are made with, so the character looks the same there." },
+  ];
+  const savedModel = (task) => { try { return localStorage.getItem("wh-model-" + task) || ""; } catch { return ""; } };
+  const modelOf = (task) => { const v = savedModel(task); return PIC_MODELS.find((m) => m.id === v) || (v.startsWith("other:") && v.length > 6 ? { other: v.slice(6) } : PIC_MODELS[0]); };
+  /** What Claude is told about the model and the money. A free model must come out at 0 credits, anything else waits for a yes. */
+  const modelWords = (m) => (m.other ? `Make it with the Higgsfield model "${m.other}" (look it up in Higgsfield's model list). Get the price first. If it is not 0 credits, tell me the price and how many credits I will have left, and wait for my yes before you make it.`
+    : m.free ? `Make it with ${m.name} (model ${m.id}) and use_unlim true. Get the price first. It must be 0 credits: if it is not, tell me the price and stop.`
+    : `Make it with ${m.name} (model ${m.id}${m.res ? ", " + m.res : ""}). It costs credits: get the price first, tell me the price and how many credits I will have left, and wait for my yes before you make it.`);
+  /** Pick the picture model, with a line on what each one is good for. The choice is remembered on this device, one per kind of job. */
+  function modelPick(task) {
+    let cur = modelOf(task);
+    const other = h("input", { maxlength: 60, placeholder: "The model's name, such as Seedream 5.5", "aria-label": "Another model", value: cur.other || "", hidden: !cur.other });
+    const keep = () => { try { localStorage.setItem("wh-model-" + task, cur.other != null ? "other:" + cur.other : cur.id); } catch {} };
+    const box = h("div", { class: "mpick", role: "radiogroup", "aria-label": "Which model draws it" });
+    const paint = () => { box.replaceChildren(...PIC_MODELS.map((m) => h("button", { type: "button", role: "radio", "aria-checked": String(cur.id === m.id), class: "mopt" + (cur.id === m.id ? " on" : ""), onclick: () => { cur = m; other.hidden = true; keep(); paint(); } },
+        h("span", { class: "row" }, h("strong", {}, m.name), h("span", { class: "tchip" + (m.free ? " ok" : "") }, m.price), m.tag ? h("span", { class: "tchip on" }, m.tag) : null), h("span", { class: "sm muted" }, m.note))),
+      h("button", { type: "button", role: "radio", "aria-checked": String(cur.other != null), class: "mopt" + (cur.other != null ? " on" : ""), onclick: () => { cur = { other: other.value.trim() }; other.hidden = false; keep(); paint(); other.focus(); } }, h("span", { class: "row" }, h("strong", {}, "Another model")), h("span", { class: "sm muted" }, "Any picture model Higgsfield has. Claude tells you the price first.")), other); };
+    other.oninput = () => { cur = { other: other.value.trim() }; keep(); };
+    paint();
+    return { el: h("div", { class: "stack" }, h("strong", {}, "Which model draws it?"), box, h("p", { class: "sm muted" }, "Free means free on a Higgsfield plan with unlimited pictures. Prices are from December 29, 2026. Claude checks the real price first and asks before anything that costs credits.")), get: () => (cur.other != null && !cur.other ? PIC_MODELS[0] : cur) };
+  }
+  const lookAsk = (c, m = modelOf("change")) => `Use my Workhouse connector and my Higgsfield connector. Change how my character "${title(c)}" looks (character id ${c.id}). Read get_character for that id: it has what I asked for, the look and the main picture. Read look_guide. Make ONE new picture, with the main picture as the reference picture. Change only what I asked for and keep everything else the same. ${modelWords(m)} Then save it with save_character (character_id, new_look, prompt, model) and tell me it is ready on the character's page. Change nothing else in the Workhouse.`;
+  const firstAsk = (id, name, m) => `Use my Workhouse connector and my Higgsfield connector. Make the first picture of my new character "${name}" (character id ${id}). Read get_character for that id: it has the look I wrote and what to make. Read look_guide, so they match our other characters. Make ONE picture: whole body, front view, on a plain soft background, nobody else in it. ${modelWords(m)} Then save it with save_character (character_id, new_look, prompt, model) and tell me it is on the character's page. Change nothing else in the Workhouse.`;
+  /** A new character: who they are, how they look, and where the first picture comes from (Claude draws it with the model you pick, or you bring your own). */
+  function newCharSheet(preset = {}) {
+    preset = { ...ctx(), ...preset };
+    const id = uid(), nameIn = h("input", { maxlength: 80, value: preset.data?.name || "", "aria-label": "Name" }), role = h("input", { maxlength: 200, "aria-label": "Who are they" }), look = h("textarea", { rows: 4, maxlength: 20000, placeholder: "Body shape, fur or skin, colors, face, hair, clothes, size next to the others", "aria-label": "How they look" });
+    const show = showPick(preset.show_id), mp = modelPick("new"), mbox = h("div", {}, mp.el);
+    let how = "claude", busy2 = false;
+    const make = async () => { const data = { name: nameIn.value.trim(), role: role.value.trim(), prompt: look.value.trim() }; await api("doc", { id, kind: "character", data, show_id: show.value || null }); if (how === "claude") await api(`doc/${id}/charlook`, { v: "ask", note: "The first picture, from the look on the page." }); await sync(true); await preset.then?.(id); d.close(); go("character-" + id); if (how === "own" && doc(id)) ownPic(doc(id)); };
+    const check = () => (!nameIn.value.trim() ? (toast("Give them a name first."), nameIn.focus(), false) : how === "claude" && !look.value.trim() ? (toast("Describe how they look first. Claude draws from that."), look.focus(), false) : !busy2);
+    const fail = (x) => { busy2 = false; toast(x.message || "That did not save."); };
+    const go1 = h("a", { class: "btn hot", target: "_blank", rel: "noopener", href: "https://claude.ai/new", onclick: (ev) => { if (!check()) return ev.preventDefault(); busy2 = true; go1.href = "https://claude.ai/new?q=" + encodeURIComponent(firstAsk(id, nameIn.value.trim(), mp.get())); make().catch(fail); } }, "Create and have Claude draw them");
+    const go2 = btn("Create character", () => { if (!check()) return; busy2 = true; make().catch(fail); }, "hot"); go2.hidden = true;
+    const d = modal("New character", h("div", { class: "stack" }, field("Name", nameIn), field("Who are they? (the grump, the hero...)", role), field("How they look", look),
+      by("show").length ? field("Show", show) : null,
+      h("strong", {}, "The first picture"), seg("The first picture", [["claude", "Claude draws it"], ["own", "I have my own"], ["later", "Later"]], "claude", (v) => { how = v; mbox.hidden = v !== "claude"; go1.hidden = v !== "claude"; go2.hidden = v === "claude"; }),
+      mbox, h("div", { class: "row" }, go1, go2, btn("Cancel", () => d.close()))), { light: true });
+    nameIn.focus();
+  }
   const setLook = (c, b, done) => guard(async () => { await api(`doc/${c.id}/charlook`, b); await sync(true); if (done) toast(done); })();
   /** Say what should change about one character, then a Claude chat makes one new picture, free. */
   function lookSheet(c, again) {
     if (locked(c)) return toast(`${title(c)}'s look is locked. Unlock it first.`);
     const note = h("textarea", { rows: 4, maxlength: 1000, placeholder: "Such as: bigger ears, a lighter green, no hat, a little shorter", "aria-label": `What should change about ${title(c)}` }); note.value = c.data.fixAsk || "";
+    const mp = modelPick("change");
     const go = h("a", { class: "btn hot", target: "_blank", rel: "noopener", href: "https://claude.ai/new?q=" + encodeURIComponent(lookAsk(c)), onclick: (ev) => { const text = note.value.trim(); if (!text) { ev.preventDefault(); note.focus(); return toast("Say what should change first."); }
-      api(`doc/${c.id}/charlook`, { v: again ? "again" : "ask", note: text }).then(() => sync(true)).catch((x) => toast(x.message || "That did not save.")); d.close(); } }, "Have Claude change it, free");
+      go.href = "https://claude.ai/new?q=" + encodeURIComponent(lookAsk(c, mp.get()));
+      api(`doc/${c.id}/charlook`, { v: again ? "again" : "ask", note: text }).then(() => sync(true)).catch((x) => toast(x.message || "That did not save.")); d.close(); } }, "Have Claude change it");
     const d = modal(again ? `Try ${title(c)} again` : `Change how ${title(c)} looks`, h("div", { class: "stack" },
-      h("p", { class: "muted" }, `Write what should change. Claude makes one new picture from ${title(c)}'s main picture in a chat, for free, and changes only that. The new picture waits here next to the old one, and nothing uses it until you pick it.`),
-      h("label", { class: "stack" }, "What should change?", note),
+      h("p", { class: "muted" }, `Write what should change. Claude makes one new picture from ${title(c)}'s main picture in a chat and changes only that. The new picture waits here next to the old one, and nothing uses it until you pick it.`),
+      h("label", { class: "stack" }, "What should change?", note), mp.el,
       h("p", { class: "sm muted" }, "Only this character changes. Episodes, other characters and clips that are already made stay as they are."),
       h("div", { class: "row" }, go, btn("Cancel", () => d.close()))), { light: true });
   }
@@ -1985,20 +2032,22 @@
   const unlockIt = (c) => sure(`Unlock how ${title(c)} looks?`, "Unlock", "The look can be changed again. Nothing changes until someone changes it.").then((y) => y && setLook(c, { v: "unlock" }, "Unlocked."));
   /** A picture you made yourself as the main picture: upload it, draw it, or pick one that is already here. */
   const ownPic = (c) => (locked(c) ? toast(`${title(c)}'s look is locked. Unlock it first.`) : chooseFile(`A picture of ${title(c)}`, async (id) => { await api(`doc/${c.id}/charlook`, { v: "own", file: id }); await sync(true); toast(`That is ${title(c)}'s main picture now.`); }, { character: c.id, show_id: c.show_id || "", type: "character" }));
-  const sheetAsk = (c) => `Use my Workhouse connector and my Higgsfield connector. Make the four angles of my character "${title(c)}" (character id ${c.id}). Read get_character for that id and read look_guide. Make ONE wide picture (16:9) with nano_banana and use_unlim true, with the main picture as the reference picture: exactly the same character four times in a row on a plain soft cream studio background, full body, all the same size, evenly spaced, not touching: front view, three-quarter view, side view, back view. Same colors, shapes and clothes, nothing added and nothing left out. Get the price first. It must be 0 credits: if it is not, tell me the price and stop. Then save it with save_character (character_id, sheet, prompt, model) and tell me it is on the character's page. Change nothing else in the Workhouse.`;
+  const sheetAsk = (c, m = modelOf("angles")) => `Use my Workhouse connector and my Higgsfield connector. Make the four angles of my character "${title(c)}" (character id ${c.id}). Read get_character for that id and read look_guide. Make ONE wide picture (16:9), with the main picture as the reference picture: exactly the same character four times in a row on a plain soft cream studio background, full body, all the same size, evenly spaced, not touching: front view, three-quarter view, side view, back view. Same colors, shapes and clothes, nothing added and nothing left out. ${modelWords(m)} Then save it with save_character (character_id, sheet, prompt, model) and tell me it is on the character's page. Change nothing else in the Workhouse.`;
   const setSheet = (c, id) => guard(async () => { await api("doc/" + c.id, { set: { sheet: id } }); await sync(true); })();
   /** The four angles of a character: front, three-quarter, side and back in one picture, so they look the same from every side. */
   function anglesBox(c) {
     const f = doc(c.data.sheet), lock = locked(c), kit = { character: c.id, show_id: c.show_id || "", type: "character" };
-    const claude = (label, cls) => h("a", { class: "btn small " + (cls || ""), target: "_blank", rel: "noopener", href: "https://claude.ai/new?q=" + encodeURIComponent(sheetAsk(c)) }, label);
+    const claude = (label, cls) => btn(label, () => { const mp = modelPick("angles");
+      const a = h("a", { class: "btn hot", target: "_blank", rel: "noopener", href: "https://claude.ai/new?q=" + encodeURIComponent(sheetAsk(c)), onclick: () => { a.href = "https://claude.ai/new?q=" + encodeURIComponent(sheetAsk(c, mp.get())); d.close(); } }, "Have Claude make them");
+      const d = modal(`The four angles of ${title(c)}`, h("div", { class: "stack" }, h("p", { class: "muted" }, `Claude makes one wide picture from ${title(c)}'s main picture in a chat: front, three-quarter, side and back. It lands in this box, and you can replace it or take it off.`), mp.el, h("div", { class: "row" }, a, btn("Cancel", () => d.close()))), { light: true }); }, "small " + (cls || ""));
     const pickOne = () => chooseFile(`The four angles of ${title(c)}`, (id) => setSheet(c, id), kit);
     if (f) return h("div", { class: "lookbox angles" }, h("strong", {}, "Four angles"),
       h("button", { type: "button", class: "sheetpic", "aria-label": "Open the four angles", onclick: () => openFile(f.id, [f.id]) }, pic(f, { loading: null })),
       h("p", { class: "sm muted" }, "Front, three-quarter, side and back. Claude uses it with the main picture for every shot that is not from the front, and when it saves the character in Higgsfield."),
-      lock ? null : h("div", { class: "row" }, btn("Replace", pickOne, "small"), claude("Make again, free"), btn("Take it off", () => setSheet(c, ""), "small")));
+      lock ? null : h("div", { class: "row" }, btn("Replace", pickOne, "small"), claude("Make again"), btn("Take it off", () => setSheet(c, ""), "small")));
     return h("div", { class: "lookbox angles" }, h("strong", {}, "Four angles"),
       h("p", { class: "sm muted" }, lock ? "None yet. Unlock the look to add them." : c.data.cover ? "None yet. One picture with the front, three-quarter, side and back keeps them looking the same from every side." : "Add a main picture first. The four angles are made from it."),
-      lock || !c.data.cover ? null : h("div", { class: "row" }, claude("Have Claude make them, free", "hot"), btn([icon("file"), "Add my own"], pickOne, "small")));
+      lock || !c.data.cover ? null : h("div", { class: "row" }, claude("Have Claude make them", "hot"), btn([icon("file"), "Add my own"], pickOne, "small")));
   }
   /** Under a character's picture: locked or not, what was asked, and a new look waiting to be picked. */
   function lookBox(c) {
@@ -2008,7 +2057,7 @@
       h("div", { class: "lookpair" }, h("figure", {}, cov ? h("button", { type: "button", class: "portrait", "aria-label": "Open the look as it is now", onclick: () => openFile(cov.id, [cov.id, fresh.id]) }, pic(cov, { loading: null })) : h("span", { class: "portrait" }, blank(c.show_id, "character")), h("figcaption", { class: "sm muted" }, "Now")), h("figure", {}, h("button", { type: "button", class: "portrait", "aria-label": "Open the new look", onclick: () => openFile(fresh.id, cov ? [cov.id, fresh.id] : [fresh.id]) }, pic(fresh, { loading: null })), h("figcaption", { class: "sm" }, h("strong", {}, "New")))),
       h("div", { class: "row" }, btn("Use the new one", () => setLook(c, { v: "use" }, `${title(c)} has the new look. Lock it when it is right.`), "hot small"), btn("Try again", () => lookSheet(c, true), "small"), btn("Keep the old one", () => setLook(c, { v: "keep" }), "small")),
       h("p", { class: "sm muted" }, "Using the new one also has each of your Claudes save the character in Higgsfield again, from the new picture, before the next shot. That is free."));
-    return h("div", { class: "lookbox" }, c.data.fixAsk ? h("p", { class: "sm" }, h("strong", {}, "Change asked for: "), c.data.fixAsk, " ", h("a", { class: "sm", target: "_blank", rel: "noopener", href: "https://claude.ai/new?q=" + encodeURIComponent(lookAsk(c)) }, "Open the chat again"), " · ", h("button", { type: "button", class: "link sm", onclick: () => setLook(c, { v: "" }) }, "Never mind")) : null,
+    return h("div", { class: "lookbox" }, c.data.fixAsk ? h("p", { class: "sm" }, h("strong", {}, cov ? "Change asked for: " : "Claude was asked to draw them: "), c.data.fixAsk, " ", h("a", { class: "sm", target: "_blank", rel: "noopener", href: "https://claude.ai/new?q=" + encodeURIComponent(cov ? lookAsk(c) : firstAsk(c.id, title(c), modelOf("new"))) }, "Open the chat again"), " · ", h("button", { type: "button", class: "link sm", onclick: () => setLook(c, { v: "" }) }, "Never mind")) : null,
       h("div", { class: "row" }, cov ? btn([icon("draw"), "Change the look"], () => lookSheet(c), "small") : null, btn([icon("file"), cov ? "Use my own picture" : "Add a picture"], () => ownPic(c), cov ? "small" : "small hot"), cov ? btn([icon("lock"), "Lock this look"], () => lockIt(c), "small hot") : null),
       h("p", { class: "sm muted" }, cov ? "Change it with Claude, or put in a picture you made yourself. Happy with how they look? Lock it, and it stays this way in every picture and clip." : "Upload a picture you made, draw one, or pick one that is already here. Then you can change it or lock it."));
   }

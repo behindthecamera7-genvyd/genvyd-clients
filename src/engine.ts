@@ -349,6 +349,13 @@ export async function saveNewLook(env: WorkEnv, me: Member, c: View, a: Data): P
   if (c.data.lockAt) throw new Fail(409, `${name}'s look is locked, so it stays as it is. A person unlocks it on the character's page in the Workhouse. Nothing was saved.`);
   if (!c.data.fixAsk && !c.data.lookNew) throw new Fail(409, `Nobody asked for a change to how ${name} looks. A person asks on the character's page in the Workhouse ("Change the look"). Nothing was saved.`);
   const id = newId();
+  if (!c.data.cover) {
+    // The very first picture of a character a person just made: there is no old one to compare with, so it is the main picture at once. The person can still change it, swap it or lock it.
+    await importFile(env, me.email, { id, url: a.new_look, name: `${name}, first picture`, show_id: c.show_id, quiet: true, data: { type: "character", character: c.id, title: `${name}, first picture`, prompt: str(a.prompt, 20_000), model: str(a.model, 200) } });
+    const words = !c.data.prompt ? str(a.prompt, 20_000) : "";
+    await env.DB.batch([env.DB.prepare(`UPDATE work_docs SET data = json_remove(json_set(data, '$.cover', ?1${words ? ", '$.prompt', ?4" : ""}), '$.fixAsk', '$.fixAskBy', '$.fixAskAt'), updated_at = ?2 WHERE id = ?3`).bind(id, t, c.id, ...(words ? [words] : [])), log(env, me.email, c.id, `made the first picture of ${name}`), bump(env)]);
+    return `Saved as ${name}'s main picture. Tell the person it is on the character's page: there they can ask for a change, put in a picture of their own, add the four angles, and lock the look when it is right.`;
+  }
   await importFile(env, me.email, { id, url: a.new_look, name: `${name}, new look`, show_id: c.show_id, quiet: true, data: { type: "character", character: c.id, title: `${name}, new look`, prompt: str(a.prompt, 20_000), model: str(a.model, 200), lookTry: true } });
   await env.DB.batch([env.DB.prepare("UPDATE work_docs SET data = json_set(data, '$.lookNew', ?1, '$.lookNewPrompt', ?2, '$.lookNewBy', ?3, '$.lookNewAt', ?4), updated_at = ?4 WHERE id = ?5").bind(id, str(a.prompt, 20_000), me.email, t, c.id), log(env, me.email, c.id, `made a new look for ${name} to check`), bump(env)]);
   return `Saved. The new picture waits on ${name}'s page next to the old one. Nothing uses it until a person picks it there: Use the new one, Try again, or Keep the old one. Tell the person it is ready to look at.`;
