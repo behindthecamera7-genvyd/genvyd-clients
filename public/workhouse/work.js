@@ -2032,6 +2032,17 @@
   const unlockIt = (c) => sure(`Unlock how ${title(c)} looks?`, "Unlock", "The look can be changed again. Nothing changes until someone changes it.").then((y) => y && setLook(c, { v: "unlock" }, "Unlocked."));
   /** A picture you made yourself as the main picture: upload it, draw it, or pick one that is already here. */
   const ownPic = (c) => (locked(c) ? toast(`${title(c)}'s look is locked. Unlock it first.`) : chooseFile(`A picture of ${title(c)}`, async (id) => { await api(`doc/${c.id}/charlook`, { v: "own", file: id }); await sync(true); toast(`That is ${title(c)}'s main picture now.`); }, { character: c.id, show_id: c.show_id || "", type: "character" }));
+  /** Take a wrong main picture off the character. It goes to the trash (nothing is erased), and if other pictures are there the next step is picking the right one. */
+  function removePic(c) {
+    if (locked(c)) return toast(`${title(c)}'s look is locked. Unlock it first.`);
+    const cov = doc(c.data.cover); if (!cov) return;
+    const rest = files((f) => f.data.character === c.id && f.id !== cov.id && isImg(f)).length;
+    sure(`Remove this picture of ${title(c)}?`, "Remove it", `It stops being ${title(c)}'s main picture and goes to the trash, where you can get it back. ${rest ? "Then you pick the right one from the pictures that are left." : "There is no other picture yet, so you can add one after."}`).then(guard(async (y) => {
+      if (!y) return;
+      await api(`doc/${c.id}/charlook`, { v: "nopic" }); await api(`doc/${cov.id}/trash`, {}); await sync(true);
+      if (rest && doc(c.id)) ownPic(doc(c.id)); else toast("Removed.");
+    }));
+  }
   const sheetAsk = (c, m = modelOf("angles")) => `Use my Workhouse connector and my Higgsfield connector. Make the four angles of my character "${title(c)}" (character id ${c.id}). Read get_character for that id and read look_guide. Make ONE wide picture (16:9), with the main picture as the reference picture: exactly the same character four times in a row on a plain soft cream studio background, full body, all the same size, evenly spaced, not touching: front view, three-quarter view, side view, back view. Same colors, shapes and clothes, nothing added and nothing left out. ${modelWords(m)} Then save it with save_character (character_id, sheet, prompt, model) and tell me it is on the character's page. Change nothing else in the Workhouse.`;
   const setSheet = (c, id) => guard(async () => { await api("doc/" + c.id, { set: { sheet: id } }); await sync(true); })();
   /** The four angles of a character: front, three-quarter, side and back in one picture, so they look the same from every side. */
@@ -2051,15 +2062,15 @@
   }
   /** Under a character's picture: locked or not, what was asked, and a new look waiting to be picked. */
   function lookBox(c) {
-    const fresh = doc(c.data.lookNew), cov = doc(c.data.cover);
+    const fresh = doc(c.data.lookNew), cov = doc(c.data.cover), others = files((f) => f.data.character === c.id && isImg(f)).length;
     if (locked(c)) return h("div", { class: "lookbox on" }, h("div", { class: "row nowrap" }, icon("lock"), h("div", { class: "stack grow" }, h("strong", {}, "This look is locked"), h("span", { class: "sm" }, `${name(c.data.lockBy || "")} locked it ${ago(c.data.lockAt)}. Claude matches this picture in every picture and clip, and nobody can change it until it is unlocked.`))), h("div", { class: "row" }, btn([icon("unlock"), "Unlock"], () => unlockIt(c), "small")));
     if (fresh) return h("div", { class: "lookbox" }, h("strong", {}, "A new look to check"), c.data.fixAsk ? h("p", { class: "sm muted" }, `Asked for: ${c.data.fixAsk}`) : null,
       h("div", { class: "lookpair" }, h("figure", {}, cov ? h("button", { type: "button", class: "portrait", "aria-label": "Open the look as it is now", onclick: () => openFile(cov.id, [cov.id, fresh.id]) }, pic(cov, { loading: null })) : h("span", { class: "portrait" }, blank(c.show_id, "character")), h("figcaption", { class: "sm muted" }, "Now")), h("figure", {}, h("button", { type: "button", class: "portrait", "aria-label": "Open the new look", onclick: () => openFile(fresh.id, cov ? [cov.id, fresh.id] : [fresh.id]) }, pic(fresh, { loading: null })), h("figcaption", { class: "sm" }, h("strong", {}, "New")))),
       h("div", { class: "row" }, btn("Use the new one", () => setLook(c, { v: "use" }, `${title(c)} has the new look. Lock it when it is right.`), "hot small"), btn("Try again", () => lookSheet(c, true), "small"), btn("Keep the old one", () => setLook(c, { v: "keep" }), "small")),
       h("p", { class: "sm muted" }, "Using the new one also has each of your Claudes save the character in Higgsfield again, from the new picture, before the next shot. That is free."));
     return h("div", { class: "lookbox" }, c.data.fixAsk ? h("p", { class: "sm" }, h("strong", {}, cov ? "Change asked for: " : "Claude was asked to draw them: "), c.data.fixAsk, " ", h("a", { class: "sm", target: "_blank", rel: "noopener", href: "https://claude.ai/new?q=" + encodeURIComponent(cov ? lookAsk(c) : firstAsk(c.id, title(c), modelOf("new"))) }, "Open the chat again"), " · ", h("button", { type: "button", class: "link sm", onclick: () => setLook(c, { v: "" }) }, "Never mind")) : null,
-      h("div", { class: "row" }, cov ? btn([icon("draw"), "Change the look"], () => lookSheet(c), "small") : null, btn([icon("file"), cov ? "Use my own picture" : "Add a picture"], () => ownPic(c), cov ? "small" : "small hot"), cov ? btn([icon("lock"), "Lock this look"], () => lockIt(c), "small hot") : null),
-      h("p", { class: "sm muted" }, cov ? "Change it with Claude, or put in a picture you made yourself. Happy with how they look? Lock it, and it stays this way in every picture and clip." : "Upload a picture you made, draw one, or pick one that is already here. Then you can change it or lock it."));
+      h("div", { class: "row" }, cov ? btn([icon("draw"), "Change the look"], () => lookSheet(c), "small") : null, btn([icon("file"), cov ? "Pick another picture" : others ? "Pick the main picture" : "Add a picture"], () => ownPic(c), cov ? "small" : "small hot"), cov ? btn([icon("trash"), "Remove this picture"], () => removePic(c), "small") : null, cov ? btn([icon("lock"), "Lock this look"], () => lockIt(c), "small hot") : null),
+      h("p", { class: "sm muted" }, cov ? "Change it with Claude, pick another picture (one that is here, or your own), or remove this one if it is wrong. Happy with how they look? Lock it, and it stays this way in every picture and clip." : others ? "No main picture is picked, so the first one is shown. Pick the one Claude should copy, or upload your own." : "Upload a picture you made, draw one, or pick one that is already here. Then you can change it or lock it."));
   }
   function characterPage(c) {
     const pics = files((f) => f.data.character === c.id), note = h("span", { class: "saved" }), kit = { character: c.id, show_id: c.show_id || "", type: "character" }, cov = doc(c.data.cover) || pics.find((f) => thumb(f));

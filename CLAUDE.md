@@ -642,8 +642,9 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   `prompt` or `cover` (409, `locked: true`), no change can be asked or saved, `get_character` and every picture job say LOCKED LOOK, and the lock tag
   shows on the page, the cast list and the episode. Elements can still be saved for a locked character. All of these fields are server only. Nothing is
   ever deleted: every tried picture stays in the character's Pictures.
-  A picture of your own: "Use my own picture" / "Add a picture" in `lookBox()` and "Change the main picture" in the menu (`ownPic()`: upload, draw or
-  pick through `chooseFile()`) post `charlook` {v: own, file}. It becomes the cover at once, with the same clean-up as Use the new one, and a loose
+  A picture of your own: "Pick another picture" / "Pick the main picture" / "Add a picture" in `lookBox()` and "Change the main picture" in the menu
+  (`ownPic()`: upload, draw or pick through `chooseFile()`) post `charlook` {v: own, file}. "Remove this picture" (`removePic()`) posts `charlook`
+  {v: nopic} (cover off, same clean-up, refused while locked), moves the file to the trash and, when other pictures are left, opens the chooser. It becomes the cover at once, with the same clean-up as Use the new one, and a loose
   picture joins the character. Four angles (`anglesBox()`, `sheetAsk()`, engine.ts `saveSheet()`): `data.sheet` on a character is the id of one wide
   picture with the front, three-quarter, side and back. A person sets it on the page (a normal save, refused while locked), or a Claude chat makes it
   from the main picture and saves it with `save_character` (`character_id`, `sheet`, `prompt`, `model`). `get_character`, every picture job and the

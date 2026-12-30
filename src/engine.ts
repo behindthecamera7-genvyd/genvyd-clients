@@ -340,7 +340,12 @@ export async function charLook(env: WorkEnv, me: Member, d: Doc, b: Data): Promi
       env.DB.prepare("UPDATE work_docs SET data = json_set(data, '$.character', ?1, '$.type', 'character'), show_id = COALESCE(show_id, ?2) WHERE id = ?3 AND COALESCE(json_extract(data, '$.character'), '') = ''").bind(d.id, c.show_id, f.id),
       up("json_remove(json_set(data, '$.cover', ?4, '$.lookWas', ?5), '$.lookNew', '$.lookNewPrompt', '$.lookNewBy', '$.lookNewAt', '$.fixAsk', '$.fixAskBy', '$.fixAskAt', '$.els', '$.elsNo', '$.element', '$.elementBy', '$.sheet')", f.id, String(c.data.cover || "")),
       log(env, me.email, d.id, `gave ${name} a new main picture`), bump(env)]);
-  } else throw new Fail(400, "Say lock, unlock, ask, use, again, keep or own.");
+  } else if (v === "nopic") {
+    // Take the main picture off. The picture itself stays where it is (the page can move it to the trash, where nothing is erased).
+    if (c.data.lockAt) throw new Fail(409, `${name}'s look is locked. Unlock it first.`);
+    if (!c.data.cover) return { ok: true };
+    await env.DB.batch([up("json_remove(json_set(data, '$.lookWas', ?4), '$.cover', '$.els', '$.elsNo', '$.element', '$.elementBy', '$.sheet')", String(c.data.cover)), log(env, me.email, d.id, `took the main picture off ${name}`), bump(env)]);
+  } else throw new Fail(400, "Say lock, unlock, ask, use, again, keep, own or nopic.");
   return { ok: true };
 }
 /** A new picture of a character that a person asked to change. It waits on the character's page next to the old one, and nothing uses it until a person picks it. */
