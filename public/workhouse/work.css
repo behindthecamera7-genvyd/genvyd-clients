@@ -433,3 +433,4 @@ body.one #bar{gap:8px}#bar .logo span{white-space:nowrap}
 .mpick{display:grid;gap:6px}.mopt{display:grid;gap:2px;text-align:left;padding:10px 12px;border-radius:14px;border:2px solid transparent;background:var(--fill);color:inherit;font:inherit;cursor:pointer}.mopt.on{border-color:var(--sun)}.mopt .row{gap:6px;align-items:center;flex-wrap:wrap}.mpick input{margin-top:2px}
 .voicebox .voicerow{align-items:center;gap:10px}.voicebox audio{width:100%}
 .line>.row.end{flex-wrap:wrap;row-gap:8px}.line>.row.end>.row{flex:0 1 auto;min-width:0;flex-wrap:wrap;justify-content:flex-end}
+.pretag.inline{position:static;display:inline-block;margin-right:4px}
