@@ -554,6 +554,19 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   One clip at a time: the test clips in the panel are `clipCards()` (tap to watch that clip, Looks good, Needs changes), and the shot window has the same answers
   (`clipAnswer()`). `askClip()` asks about that exact shot, with what it is about (`what`: voice / look / move, kept as `redoWhat`, server only). When it says voice, the
   voices made before the ask are not used again (`voiceFor()`): the voice actor makes new ones with the note, and the price of the change counts them.
+  Thrown out clips are kept (engine.ts `saveTry()`, `keepPart()`; page `triesBox()`, `keepSheet()`, `lookWaits()`): `finish_take` bad with `url` (and `good_until`) saves the clip as a file
+  with `rejected`, `tryOf` (the shot) and `goodUntil`, and the connector's `save_try` brings back one made before this. The shot then waits for a person (`tossed()` in `next_step`,
+  `start_take` refuses a new try; `data.autoRetry` on the episode turns the wait off): the panel says LOOK AT THIS FIRST before any talk of the limit, and "Tries that were not kept" lists
+  every one. `POST doc/:shotId/keep`: {v: whole, file} uses the clip as it is (free; the file gets `overruled`, and later clip jobs are told not to throw a clip out for that), {v: again}
+  sets `retryAt` (fresh tries), and {file, frame, until, secs, what, lines} keeps the first `until` seconds: the shot gets `cutAt` and `wholeSecs`, and a new shot right after it
+  (`tailOf`) is only the ending, starting on the frame the page grabbed from the video (`frameNow()`). An ending of a thrown out clip goes on inside the OK that was given (`run.sig` is
+  signed again, a test's `only` gets the new shot).
+  One part of a clip that is on the shot (`spotSheet()`, from "Only one part is wrong: pick it" in `askClip()`): the same route with `to`, `endFrame` and `mid` (lines said in the part).
+  A part in the middle makes three shots: the first seconds (`cutAt`), the new part (`tailOf`, `endPic`) and the same clip from `to` on (`cutFrom`, `restOf`); a part at the start
+  changes the shot itself (`startOf`, `endPic`, `voiceFrom`) and adds the rest. At least 4 seconds. It is a change a person asked for, so the new part carries `redoWhy` and waits for its
+  own OK with a price (`fixSheet()`). {v: undo} puts the clip back together while the new part is not made (the pieces go to the trash). The clip job hands over the kept clip and the
+  seconds so the maker can extend or edit that clip when the model can (Muse Video 2.0 `video_extend` / `video_edit`), and the cut job says which seconds of each clip to use. Players
+  stop at `cutAt` and start at `cutFrom` (`fromAt()`). All of these fields are server only.
   Length: `data.mins` on an episode is how long the person wants the story, in minutes (`lengthSheet()` on the page: a short, one part, a full episode, or any number; the
   connector's `start_episode`, `save_episode` and `save_concept` take `minutes`). The script, storyboard and wireframe jobs carry it, and the page says so when the storyboard
   misses it by more than 15%. Long takes: shots run 4 to 30 seconds, talking scenes as steady shots. Setups: shots with the same `data.setup` in the same place share one start

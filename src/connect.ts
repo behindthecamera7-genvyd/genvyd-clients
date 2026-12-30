@@ -12,7 +12,7 @@
 import {
   type WorkEnv, type Doc, CLAIM_FOR, type Data, type Member, Fail, ID, KINDS, LABEL, TYPES, KIT_DIR,
   bulk, bump, claim, cleanData, importFile, extOf, getDoc, insert, link, log, media, nasHeaders, nasUrl, newId, now, readText, save, str, titleOf, view, picksOf, pickIdea } from "./workhouse";
-import { elNo, elOf, endTurn, finishTake, isChar, nextStep, notePlan, recastStep, saveNewLook, saveNewVoice, savePreview, saveSheet, startTake } from "./engine";
+import { bringTry, elNo, elOf, endTurn, finishTake, isChar, nextStep, notePlan, recastStep, saveNewLook, saveNewVoice, savePreview, saveSheet, startTake } from "./engine";
 import { nextRequest, report } from "./start";
 
 const HOUR = 3600_000;
@@ -392,9 +392,14 @@ const TOOLS: Record<string, Tool> = {
     title: "Set credits aside for a picture or clip", description: "Call this right before making a start picture, the voices or a clip for an approved episode, with the real price (0 if it is free). It checks the person's approval and spending limit. If it says no, do not make it.", write: true, need: ["credits"], props: { shot_id: S("Shot id from next_step"), frame: { type: "boolean", description: "true when this is the start picture of the shot, not its clip" }, voice: { type: "boolean", description: "true when this is the voices of the shot, made before its clip" }, episode_id: S("Only for a picture of a place or of a new character"), character_id: S("Only for the picture of a new character, from next_step"), place: S("Only for a picture of a place: its name, exactly as next_step gave it"), credits: { type: "number", description: "The real price from Higgsfield's cost estimate, right now" }, done_by: OWN },
     run: (env, me, a) => startTake(env, me, a),
   },
+  save_try: {
+    title: "Bring back a clip that was not kept", description: "Only when the person asks to keep the good part of a clip that was thrown out earlier: saves that clip from its Higgsfield result link as a try that was not kept, off the shot. Find the link in the person's Higgsfield history. It costs nothing. The person then picks the part to keep on the episode in the Workhouse.", write: true, need: ["shot_id", "url"],
+    props: { shot_id: S("The shot it was a try at"), url: S("The Higgsfield result link of that clip"), good_until: { type: "number", description: "The second up to which it is right, if known" }, prompt: S("The prompt it was made with (optional)"), model: S("Model and settings (optional)") },
+    run: (env, me, a) => bringTry(env, me, a),
+  },
   finish_take: {
-    title: "Say how a clip came out", description: "Closes a try from start_take. good saves the clip on its shot. bad keeps what was wrong so the next try can fix it. failed means nothing was made or charged, and gives the credits back.", write: true, need: ["take_id", "result"],
-    props: { take_id: S("From start_take"), result: S("How it came out", { enum: ["good", "bad", "failed"] }), why: S("For bad: exactly what is wrong. For good: small things the checker noted, so the next one does better (optional)"), url: S("For good: the Higgsfield result link"), title: S("What it shows, in a few words"), prompt: S("The full prompt used"), model: S("Model and settings"), credits: { type: "number", description: "Only if the charge was different from the price" }, checked_by: { type: "string", enum: ["crew_agent", "fresh_agent", "myself"], description: "Who judged it. crew_agent: the saved agent named checker. fresh_agent: another separate agent that did not make it. myself: the one that made it, or you. Say what is true." } },
+    title: "Say how a clip came out", description: "Closes a try from start_take. good saves the clip on its shot. bad keeps what was wrong so the next try can fix it, and with url keeps the clip too, off the shot. failed means nothing was made or charged, and gives the credits back.", write: true, need: ["take_id", "result"],
+    props: { take_id: S("From start_take"), result: S("How it came out", { enum: ["good", "bad", "failed"] }), why: S("For bad: exactly what is wrong. For good: small things the checker noted, so the next one does better (optional)"), url: S("The Higgsfield result link. For good, and for a bad clip too: it is kept off the shot, so the person can keep its good part"), good_until: { type: "number", description: "For a bad clip that starts right: the second up to which it is right" }, title: S("What it shows, in a few words"), prompt: S("The full prompt used"), model: S("Model and settings"), credits: { type: "number", description: "Only if the charge was different from the price" }, checked_by: { type: "string", enum: ["crew_agent", "fresh_agent", "myself"], description: "Who judged it. crew_agent: the saved agent named checker. fresh_agent: another separate agent that did not make it. myself: the one that made it, or you. Say what is true." } },
     run: (env, me, a) => finishTake(env, me, a),
   },
   save_cut: {
