@@ -557,7 +557,7 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   Thrown out clips are kept (engine.ts `saveTry()`, `keepPart()`; page `triesBox()`, `keepSheet()`, `lookWaits()`): `finish_take` bad with `url` (and `good_until`) saves the clip as a file
   with `rejected`, `tryOf` (the shot) and `goodUntil`, and the connector's `save_try` brings back one made before this. The shot then waits for a person (`tossed()` in `next_step`,
   `start_take` refuses a new try; `data.autoRetry` on the episode turns the wait off): the panel says LOOK AT THIS FIRST before any talk of the limit, and "Tries that were not kept" lists
-  every one. `POST doc/:shotId/keep`: {v: whole, file} uses the clip as it is (free; the file gets `overruled`, and later clip jobs are told not to throw a clip out for that), {v: again}
+  every one. `POST doc/:shotId/try` {url, good_until} is `save_try` from the page. `POST doc/:shotId/cut` (never `keep`, which is the edit clash route for every doc): {v: whole, file} uses the clip as it is (free; the file gets `overruled`, and later clip jobs are told not to throw a clip out for that), {v: again}
   sets `retryAt` (fresh tries), and {file, frame, until, secs, what, lines} keeps the first `until` seconds: the shot gets `cutAt` and `wholeSecs`, and a new shot right after it
   (`tailOf`) is only the ending, starting on the frame the page grabbed from the video (`frameNow()`). An ending of a thrown out clip goes on inside the OK that was given (`run.sig` is
   signed again, a test's `only` gets the new shot).

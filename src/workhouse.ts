@@ -11,7 +11,7 @@
  */
 
 import { connectPage } from "./connect";
-import { approveRun, askCast, askPreviews, askRecast, charLook, charVoice, keepPart, markLook, markPreview, markShots, markStale } from "./engine";
+import { approveRun, askCast, askPreviews, askRecast, charLook, charVoice, bringTry, keepPart, markLook, markPreview, markShots, markStale } from "./engine";
 import { canStart, recentJobs, startRoute } from "./start";
 
 export type WorkEnv = {
@@ -344,7 +344,9 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
     if (act === "cast") return json(await askCast(env, me, d, b));
     if (act === "previews") return json(await askPreviews(env, me, d, b));
     if (act === "recast") return json(await askRecast(env, me, d, b));
-    if (act === "keep") return json(await keepPart(env, me, d, b));
+    if (act === "cut") return json(await keepPart(env, me, d, b));
+    // A clip that was thrown out before these were kept, brought in from its Higgsfield link. It never goes on the shot by itself.
+    if (act === "try") return json({ ok: true, text: await bringTry(env, me, { shot_id: d.id, url: b.url, good_until: b.good_until }) });
     if (act === "preview") return json(await markPreview(env, me, d, b));
     if (act === "claim") return json(await claim(env, me, d, b.on !== false));
     if (act === "vote") {
