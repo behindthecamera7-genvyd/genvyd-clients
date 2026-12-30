@@ -561,6 +561,9 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   sets `retryAt` (fresh tries), and {file, frame, until, secs, what, lines} keeps the first `until` seconds: the shot gets `cutAt` and `wholeSecs`, and a new shot right after it
   (`tailOf`) is only the ending, starting on the frame the page grabbed from the video (`frameNow()`). An ending of a thrown out clip goes on inside the OK that was given (`run.sig` is
   signed again, a test's `only` gets the new shot).
+  Cut and make nothing new: {v: trim, file, until, to?, lines, mid} keeps the first `until` seconds (`cutAt`), drops the start (`cutFrom` on the shot itself) or cuts a part out of the
+  middle (`cutAt` plus a `restOf` shot). Free, the dropped lines are kept in `lineWas`, and {v: undo} brings it all back. Buttons: "Keep this part, cut off the rest" in `keepSheet()`
+  and "Cut this part out, make nothing new" in `spotSheet()`.
   One part of a clip that is on the shot (`spotSheet()`, from "Only one part is wrong: pick it" in `askClip()`): the same route with `to`, `endFrame` and `mid` (lines said in the part).
   A part in the middle makes three shots: the first seconds (`cutAt`), the new part (`tailOf`, `endPic`) and the same clip from `to` on (`cutFrom`, `restOf`); a part at the start
   changes the shot itself (`startOf`, `endPic`, `voiceFrom`) and adds the rest. At least 4 seconds. It is a change a person asked for, so the new part carries `redoWhy` and waits for its
