@@ -435,3 +435,5 @@ body.one #bar{gap:8px}#bar .logo span{white-space:nowrap}
 .line>.row.end{flex-wrap:wrap;row-gap:8px}.line>.row.end>.row{flex:0 1 auto;min-width:0;flex-wrap:wrap;justify-content:flex-end}
 .pretag.inline{position:static;display:inline-block;margin-right:4px}
 .prevneed{padding:16px;border-radius:18px;border:2px solid var(--sun);background:var(--fill)}
+
+.castnames{margin:0;padding-left:18px;display:grid;gap:2px}

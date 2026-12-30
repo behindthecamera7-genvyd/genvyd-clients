@@ -352,6 +352,17 @@ export async function charLook(env: WorkEnv, me: Member, d: Doc, b: Data): Promi
 export async function saveNewLook(env: WorkEnv, me: Member, c: View, a: Data): Promise<string> {
   const name = titleOf(c.data), t = now();
   if (c.data.lockAt) throw new Fail(409, `${name}'s look is locked, so it stays as it is. A person unlocks it on the character's page in the Workhouse. Nothing was saved.`);
+  if (isNew(c) && !c.data.fixAsk && !c.data.lookNew) {
+    // Someone new in an episode, drawn in a chat because a person asked for it on the episode (or asked for a change to the last picture).
+    // The picture is the one a person looks at there, and nothing with them is animated until they say it looks good.
+    const ep = await env.DB.prepare("SELECT json_extract(data, '$.castAskAt') AS at FROM work_docs WHERE id = ? AND deleted = 0 AND kind = 'episode'").bind(str(c.data.newIn, 48)).first<{ at: number | null }>();
+    if (!needsPic(c)) throw new Fail(409, `${name} already has a picture, and a person has to look at it now, on the episode in the Workhouse. Nothing was saved.`);
+    if (!ep?.at && !c.data.lookWhy) throw new Fail(409, `Nobody asked for a picture of ${name} yet. A person asks on the episode in the Workhouse, under Characters in this episode. Nothing was saved.`);
+    const id = newId(), words = !c.data.prompt ? str(a.prompt, 20_000) : "";
+    await importFile(env, me.email, { id, url: a.new_look, name: `Picture of ${name}`, show_id: c.show_id, quiet: true, data: { type: "character", character: c.id, title: `Picture of ${name}`, prompt: str(a.prompt, 20_000) || str(c.data.prompt, 20_000), model: str(a.model, 200) } });
+    await env.DB.batch([env.DB.prepare(`UPDATE work_docs SET data = json_remove(json_set(data, '$.cover', ?1, '$.lookPicAt', ?2${words ? ", '$.prompt', ?4" : ""}), '$.lookWhy', '$.lookAskBy', '$.lookAskAt'), updated_at = ?2 WHERE id = ?3`).bind(id, t, c.id, ...(words ? [words] : [])), log(env, me.email, c.id, `made the picture of ${name} to check`), bump(env)]);
+    return `Saved as the picture of ${name}. It waits on the episode in the Workhouse, under Characters in this episode, for a person to press Looks good or Needs changes. Nothing with ${name} is animated until then.`;
+  }
   if (!c.data.fixAsk && !c.data.lookNew) throw new Fail(409, `Nobody asked for a change to how ${name} looks. A person asks on the character's page in the Workhouse ("Change the look"). Nothing was saved.`);
   const id = newId();
   if (!c.data.cover) {

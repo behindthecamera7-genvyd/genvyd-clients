@@ -463,7 +463,7 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   (the episode's comments and to-dos together). `okSheet()`, `limitSheet()` and `fixSheet()` are the only places credits get approved. The first page names the test and its price (`canTest()`, "Test 3 shots first"), the counter counts test clips in a test, and the clips that are in show in the panel (`sofar()`, `madeClips()`). When what is left of the limit is less than the next clip costs (`nextCost()`), the panel says "The limit is used up" with one button, Raise the limit; `limitSheet()` sends the same `only` again with a new cap, so a test stays a test. After Stop, a test that was begun can be finished (`testOpen()`).
 - Storyboard (`storyboard()`, route tab still `shots`): `boardDrag()` is pointer based so it works with a finger (hold,
   then move). Drag shots to reorder, pictures from the tray onto a frame (sets `file`) or between frames (new shot), shots
-  into Set aside (`data.aside`, left out of `shots()`). `change()` keeps an Undo stack for the open episode. Order is
+  into Set aside (`data.aside`, left out of `shots()`). The tray (`picTray()`) shows this episode's pictures; "Pictures from" picks the characters, another episode or everything. `change()` keeps an Undo stack for the open episode. Order is
   `data.ord`, a number between its neighbours (`slot()`). `playThrough()` plays it like a rough cut using `secs`.
   Episode `data.shape` is `wide` or `tall`.
 - Script (`scriptPage()`): scenes made of lines. Each line is its own doc (kind `line`, `data.t` = scene / say / do /
@@ -569,6 +569,12 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   (a Higgsfield element in whose account, their picture, or nothing), names with no page first (Add a page, Not a character = `data.notCast`). On an approved episode a person can
   ask for the designer there (`POST doc/:id/cast` {v: go / ""}; `castAskBy`, `castAskAt` are server only): only then does `next_step` hand out the pages job on an approved plan,
   and the pictures stay inside the limit that is already approved. "A and B" in a script or cast name counts as two people.
+  Make them now (page `makeCast()`, `castAllAsk()`, `firstNewAsk()`, `redoLookAsk()`; engine.ts `saveNewLook()`): "Have Claude make them all" (and "Make them now" once asked, and the
+  link in "Create character" on a name's card) opens a sheet with the names and the model picker, posts `cast` {v: go} and opens a Claude chat that writes the pages
+  (`save_character` with `episode_id`) and makes ONE picture each, saved with `save_character` (`character_id`, `new_look`, `prompt`, `model`). For a new character whose look
+  nobody approved yet, `saveNewLook()` takes that picture as the cover (`lookPicAt`) when a person asked on the episode (`castAskAt`) or asked for a change (`lookWhy`), and it
+  waits for Looks good like one made by a take; no take is written, so a free model does not touch the limit and a paid one is agreed in the chat. Never name the crew's
+  `castSheet()` (who plays an agent) for anything else.
   A page in the trash: `state` sends `gone` (trashed character pages by id, name and other names only). A name in an episode that matches one shows "Their page is in the trash"
   with Bring the page back (`goneChar()`; a script line whose `who` points at a trashed page counts by its `by` name), and `next_step` waits for a person instead of making a second page.
   `GET trash` lists everything else before script lines.
