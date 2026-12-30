@@ -446,3 +446,9 @@ body.one #bar{gap:8px}#bar .logo span{white-space:nowrap}
 .clipcard .cpic2 i{position:absolute;inset:0;margin:auto;width:34px;height:34px;border-radius:50%;background:rgba(0,0,0,.55)}.clipcard .cpic2 i::after{content:"";position:absolute;left:13px;top:9px;border-left:12px solid #fff;border-top:8px solid transparent;border-bottom:8px solid transparent}
 .clipcard .stack{gap:6px;min-width:0}.clipans{flex-wrap:wrap;gap:8px}.clipans p{margin:0;overflow-wrap:anywhere}.whats .btn.on{background:var(--sun);color:#1a1228}.askclip img{width:96px;border-radius:10px;flex:none}
 @media (max-width:520px){.clipcard .cpic2{width:96px}}
+.foldhead{flex-wrap:wrap}.foldbtn{margin-left:auto;flex:none}.foldbtn .ic{transition:transform .15s}.foldbtn[aria-expanded="true"] .ic{transform:rotate(180deg)}
+section.folded>:not(.foldhead){display:none}section.folded{padding-bottom:0}
+.clipcards.wide{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
+@media (prefers-reduced-motion:reduce){.foldbtn .ic{transition:none}}
+.foldhead{justify-content:flex-start}.foldhead>h2{margin-right:auto}
+@media (max-width:520px){.foldhead{display:grid;grid-template-columns:1fr auto;align-items:center;gap:6px 10px}.foldhead>h2{grid-column:1;grid-row:1;margin:0;min-width:0}.foldhead>.foldbtn{grid-column:2;grid-row:1}.foldhead>:not(h2):not(.foldbtn){grid-column:1/-1;grid-row:2;justify-self:start}.foldword{display:none}.foldbtn{padding-left:10px;padding-right:10px}}

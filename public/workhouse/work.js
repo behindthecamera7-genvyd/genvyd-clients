@@ -1135,9 +1135,9 @@
     if (redo(s)) return h("div", { class: "stack clipans" }, h("p", { class: "sm" }, h("span", { class: "sstate redo" }, "Changes asked"), " ", s.data.redoWhy), h("div", { class: "row" }, btn("Change what I asked", () => askClip(e, s, done), "small"), btn("Take it back", guard(async () => { await clipSay(e, s, { v: "" }); done(); }), "small")));
     return h("div", { class: "row clipans" }, isOk(s) ? h("button", { type: "button", class: "btn small", "aria-pressed": "true", onclick: guard(async () => { await clipSay(e, s, { v: "" }); done(); }) }, "Approved") : btn("Looks good", guard(async () => { await clipSay(e, s, { v: "yes" }); done(); }), "small"), btn("Needs changes", () => askClip(e, s, done), "small"));
   }
-  function clipCards(e, list) {
+  function clipCards(e, list, wide) {
     const all = shots(e.id);
-    return h("div", { class: "clipcards" }, list.map((s) => { const f = doc(s.data.file), n = all.indexOf(s) + 1;
+    return h("div", { class: "clipcards" + (wide ? " wide" : "") }, list.map((s) => { const f = doc(s.data.file), n = all.indexOf(s) + 1;
       return h("div", { class: "clipcard" + (redo(s) ? " redo" : isOk(s) ? " ok" : "") }, h("button", { type: "button", class: "cpic2", "aria-label": `Watch shot ${n}`, onclick: () => watchPart(e, oneClip(e, s)) }, pic(f) || icon("play"), h("i")),
         h("div", { class: "stack grow" }, h("strong", { class: "sm" }, `Shot ${n}`, s.data.what ? h("span", { class: "muted" }, ". " + s.data.what) : null), clipAnswer(e, s))); }));
   }
@@ -1780,6 +1780,23 @@ Then tell me they are on the episode page, under Characters in this episode, whe
     const kind = pick("Kind", Object.entries(EKIND), ekind(e)); kind.onchange = guard(async () => { await api("doc/" + e.id, { set: { type: kind.value } }); note.textContent = "Saved"; });
     modal("Kind, show and release date", [field("Kind", kind), field("Show", show), field("Release date", auto(e, "date", h("input", { type: "date", value: e.data.date || "" }), note)), note]);
   }
+  /** Every shot that has its clip, in story order, right on the episode: watch one, say it looks good, or ask for a change on that exact clip. */
+  function clipsBox(e) {
+    const all = shots(e.id), made = all.filter(isClip); if (!made.length) return null;
+    const asked = made.filter(redo).length, okd = made.filter(isOk).length;
+    return h("section", { class: "stack clipsec" }, h("div", { class: "row end" }, h("h2", {}, "Clips made"), h("span", { class: "muted sm" }, `${made.length} of ${count(all.length, "shot")}` + (asked ? `, ${asked} with changes asked` : okd ? `, ${okd} approved` : ""))),
+      h("p", { class: "sm muted narrow" }, "Every shot that has its clip, in story order. Tap one to watch it. Looks good and Needs changes are about that exact clip."), clipCards(e, made, true));
+  }
+  /** A section of the episode page that folds down to its heading. The choice is kept on this device, for every episode. */
+  function foldable(sec, key) {
+    if (!sec) return null;
+    let head = sec.firstElementChild; if (!head) return sec;
+    if (head.tagName === "H2") { const row2 = h("div", { class: "row end" }); sec.insertBefore(row2, head); row2.append(head); head = row2; }
+    const name2 = head.querySelector("h2")?.textContent || "this part", k = "fold-" + key;
+    const b = h("button", { type: "button", class: "btn small foldbtn", onclick: () => { const shut = !sec.classList.contains("folded"); ls.set(k, shut ? "1" : ""); paint(shut); } });
+    const paint = (shut) => { sec.classList.toggle("folded", shut); b.setAttribute("aria-expanded", String(!shut)); b.setAttribute("aria-label", `${shut ? "Show" : "Hide"} ${name2}`); b.replaceChildren(icon("caret"), h("span", { class: "foldword" }, shut ? "Show" : "Hide")); };
+    head.classList.add("foldhead"); head.append(b); paint(ls.get(k) === "1"); return sec;
+  }
   function episodePage(e, tab) {
     const note = h("span", { class: "saved" }), list = shots(e.id), fs = files((f) => f.episode_id === e.id), finals = videos(e), kit = { episode_id: e.id, show_id: e.show_id || "" }, base = "episode-" + e.id, fin = e.data.stage === "Done";
     const open = comments(e.id).filter((c) => !c.done).length, tasks = by("task").filter((t) => t.episode_id === e.id).sort((a, b) => Number(!!a.data.done) - Number(!!b.data.done));
@@ -1808,11 +1825,11 @@ Then tell me they are on the episode page, under Characters in this episode, whe
     const scenes = scenesOf(e.id).filter((s) => s.head).length, secs = list.reduce((n, s) => n + shotSecs(s), 0);
     const row = (tabName, t, sub) => h("a", { class: "rowlink", href: `#${base}/${tabName}` }, h("strong", { class: "grow" }, t), h("span", { class: "muted" }, sub), icon("next"));
     return [h("div", { class: "top" }, crumb(showHash(e.show_id, "episodes"), "Episodes"), h("div", { class: "row nowrap" }, h("div", { class: "grow" }, quiet(e, "title", note, { class: "quiet h1", "aria-label": "Episode title" })), note, ibtn("more", "More", more)), sixPills(e)),
-      h("div", { class: "epmain" }, h("div", { class: "stack stagebox" }, stage), panel(e)), previewNeed(e), storyBox(e), castBox(e), previewBox(e), sectionsBox(e),
+      h("div", { class: "epmain" }, h("div", { class: "stack stagebox" }, stage), panel(e)), previewNeed(e), foldable(storyBox(e), "story"), foldable(castBox(e), "cast"), foldable(clipsBox(e), "clips"), foldable(previewBox(e), "previews"), foldable(sectionsBox(e), "parts"),
       h("div", { class: "rows" }, row("script", "Script", scriptOf(e) ? (scenes ? count(scenes, "scene") : "Written") : "Not written yet"), row("shots", "Storyboard", list.length ? `${count(list.length, "shot")}, ${clock(secs)}` : "No shots yet"),
         fs.length ? row("files", "Files", count(fs.length, "file")) : null),
-      h("section", { class: "stack epnotes" }, h("div", { class: "row end" }, h("h2", {}, "Notes"), others().length ? h("button", { type: "button", class: "link", onclick: () => tell(doc(e.id) || e) }, others().length > 1 ? "Send it to someone" : `Send it to ${others()[0].name}`) : null),
-        h("p", { class: "sm muted" }, "One place for notes and changes on this episode. Everyone sees it, and so does Claude."), talk(e.id, null, "What should change?"), h("div", { class: "todos" }, tasks.map(taskRow), taskAdd(kit)))];
+      foldable(h("section", { class: "stack epnotes" }, h("div", { class: "row end" }, h("h2", {}, "Notes"), others().length ? h("button", { type: "button", class: "link", onclick: () => tell(doc(e.id) || e) }, others().length > 1 ? "Send it to someone" : `Send it to ${others()[0].name}`) : null),
+        h("p", { class: "sm muted" }, "One place for notes and changes on this episode. Everyone sees it, and so does Claude."), talk(e.id, null, "What should change?"), h("div", { class: "todos" }, tasks.map(taskRow), taskAdd(kit))), "notes")];
   }
   /** Approve or ask for changes. One answer per person, on each version. */
   function verdict(f, player, then = () => {}) {

@@ -549,6 +549,8 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   only: `okFile` (the clip that was approved, so a new clip needs a new look), or `redoWhy` / `redoBy` / `redoAt`. A change is only written down: a shot with `redoWhy` is
   covered only by an OK given after it was asked (`covered()`), so a remake always has its own yes with a price (`fixSheet()`, panel "CHANGES ASKED"). The cut is not held
   back for approvals; when changed clips are newer than the cut, `next_step` asks for the cut again as a new version (`cutBehind()` on the page).
+  On the episode: "Clips made" (`clipsBox()`) lists every shot that has its clip, in story order, above the preview pictures, with the same answers. Every section of the
+  episode page (story, characters, clips, previews, sections, notes) folds down to its heading (`foldable()`, kept per device in `wh-fold-<key>`, for every episode).
   One clip at a time: the test clips in the panel are `clipCards()` (tap to watch that clip, Looks good, Needs changes), and the shot window has the same answers
   (`clipAnswer()`). `askClip()` asks about that exact shot, with what it is about (`what`: voice / look / move, kept as `redoWhat`, server only). When it says voice, the
   voices made before the ask are not used again (`voiceFor()`): the voice actor makes new ones with the note, and the price of the change counts them.
