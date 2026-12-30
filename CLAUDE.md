@@ -458,8 +458,8 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   stuck shot, a cut they have not answered, ideas to pick, to-dos). The first is the one big card with one button, the rest are rows under
   "When you have a minute", then "In the works" (`sixBar()`, `whereLine()`). Chat, to-dos, Good to know, files, other shows, notes to each
   other and What's new are on More (`pages.more`). Lists fold their filters and sorting into "Filter and sort" (`listTools()`).
-- The episode page (`episodePage()`): the six steps as pills (`sixPills()`, `SIXP`; `data.stage` is only used for Done now), what to watch
-  (the finished video, else the wireframe, else the pitch), `panel()` with the one button that moves it on, rows into the tools, and Notes
+- The episode page (`episodePage()`): the five steps as pills (`sixPills()`, `SIXP`, `SIXAT`; `data.stage` is only used for Done now), what to watch
+  (the finished video, else the storyboard played in order by `boardStage()` / `playThrough()`, else the pitch), `panel()` with the one button that moves it on, rows into the tools, and Notes
   (the episode's comments and to-dos together). `okSheet()`, `limitSheet()` and `fixSheet()` are the only places credits get approved. The first page names the test and its price (`canTest()`, "Test 3 shots first"), the counter counts test clips in a test, and the clips that are in show in the panel (`sofar()`, `madeClips()`). When what is left of the limit is less than the next clip costs (`nextCost()`), the panel says "The limit is used up" with one button, Raise the limit; `limitSheet()` sends the same `only` again with a new cap, so a test stays a test. After Stop, a test that was begun can be finished (`testOpen()`).
 - Storyboard (`storyboard()`, route tab still `shots`): `boardDrag()` is pointer based so it works with a finger (hold,
   then move). Drag shots to reorder, pictures from the tray onto a frame (sets `file`) or between frames (new shot), shots
@@ -493,7 +493,11 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   episode_id, data, docs? }, written last; read for 2 days, safe to see twice, files stay where they are. `workFeed()` rewrites
   `_Workhouse/For Claude/feedback.md` (approvals, open comments, chat, to-dos, ideas, episodes, recent changes) and `workhouse.json` when
   `work_rev` changed. Notes between two people are left out.
-- Wireframes (episode tab `wire`, `wirePage()`): plain text in `data.wire` (older versions kept) played as a rough cartoon in an iframe
+- No rough cartoon step any more: the steps are Script, Storyboard, Your OK, Clips, Final cut (`engineAt()` keeps its old numbers 0, 1, 3, 4, 5, 6; 2 is never
+  returned). `next_step` hands out no wireframe job, an OK needs only shots, the crew page hides the rough cartoon maker (`gone`), and taking a character out ends after the
+  storyboard. `planSig()` leaves the wireframe out; `samePlan()` still takes the old fingerprint, so an OK given before holds. Nothing is deleted: an old one opens from
+  the episode's menu ("Old rough cartoon", `#episode-<id>/wire`) and `save_wireframe` / `wireframe_guide` still work when a person asks for one by name.
+- Wireframes (old; `wirePage()`): plain text in `data.wire` (older versions kept) played as a rough cartoon in an iframe
   with `sandbox="allow-scripts"` only. The player (`kit.js`, `frame.html`) and `guide.md` live on the Synology in `_Workhouse/Kit/`, served by
   `/api/work/kit/<name>`; only admin can write them (`POST kit`, or a starter pack with `kit: { name: text }`; `set: [{ id, set }]` fills
   empty fields on things already here). Never commit them. The page does not redraw while a wireframe plays (`wirePlaying()`).
@@ -545,6 +549,9 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   only: `okFile` (the clip that was approved, so a new clip needs a new look), or `redoWhy` / `redoBy` / `redoAt`. A change is only written down: a shot with `redoWhy` is
   covered only by an OK given after it was asked (`covered()`), so a remake always has its own yes with a price (`fixSheet()`, panel "CHANGES ASKED"). The cut is not held
   back for approvals; when changed clips are newer than the cut, `next_step` asks for the cut again as a new version (`cutBehind()` on the page).
+  One clip at a time: the test clips in the panel are `clipCards()` (tap to watch that clip, Looks good, Needs changes), and the shot window has the same answers
+  (`clipAnswer()`). `askClip()` asks about that exact shot, with what it is about (`what`: voice / look / move, kept as `redoWhat`, server only). When it says voice, the
+  voices made before the ask are not used again (`voiceFor()`): the voice actor makes new ones with the note, and the price of the change counts them.
   Length: `data.mins` on an episode is how long the person wants the story, in minutes (`lengthSheet()` on the page: a short, one part, a full episode, or any number; the
   connector's `start_episode`, `save_episode` and `save_concept` take `minutes`). The script, storyboard and wireframe jobs carry it, and the page says so when the storyboard
   misses it by more than 15%. Long takes: shots run 4 to 30 seconds, talking scenes as steady shots. Setups: shots with the same `data.setup` in the same place share one start

@@ -437,3 +437,12 @@ body.one #bar{gap:8px}#bar .logo span{white-space:nowrap}
 .prevneed{padding:16px;border-radius:18px;border:2px solid var(--sun);background:var(--fill)}
 
 .castnames{margin:0;padding-left:18px;display:grid;gap:2px}
+.boardstage{position:relative;display:grid;place-items:center;width:100%;aspect-ratio:16/9;border:0;border-radius:18px;overflow:hidden;background:var(--fill2);cursor:pointer;padding:0;color:inherit}
+.boardstage.tallf{aspect-ratio:9/16;width:auto;height:min(70vh,640px);margin:0 auto}
+.boardstage img,.boardstage video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.boardstage .btn{position:relative;pointer-events:none;box-shadow:0 6px 24px rgba(0,0,0,.35)}
+.clipcards{display:grid;gap:10px}.clipcard{display:flex;gap:12px;align-items:flex-start;padding:10px;border-radius:16px;background:var(--fill2);border:2px solid transparent;min-width:0}.clipcard.redo{border-color:var(--sun)}.clipcard.ok{border-color:var(--ok)}
+.clipcard .cpic2{position:relative;flex:none;width:128px;aspect-ratio:16/9;border:0;padding:0;border-radius:12px;overflow:hidden;background:var(--fill);cursor:pointer;display:grid;place-items:center;color:inherit}.clipcard .cpic2 img{width:100%;height:100%;object-fit:cover}
+.clipcard .cpic2 i{position:absolute;inset:0;margin:auto;width:34px;height:34px;border-radius:50%;background:rgba(0,0,0,.55)}.clipcard .cpic2 i::after{content:"";position:absolute;left:13px;top:9px;border-left:12px solid #fff;border-top:8px solid transparent;border-bottom:8px solid transparent}
+.clipcard .stack{gap:6px;min-width:0}.clipans{flex-wrap:wrap;gap:8px}.clipans p{margin:0;overflow-wrap:anywhere}.whats .btn.on{background:var(--sun);color:#1a1228}.askclip img{width:96px;border-radius:10px;flex:none}
+@media (max-width:520px){.clipcard .cpic2{width:96px}}
