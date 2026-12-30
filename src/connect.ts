@@ -12,7 +12,7 @@
 import {
   type WorkEnv, type Doc, CLAIM_FOR, type Data, type Member, Fail, ID, KINDS, LABEL, TYPES, KIT_DIR,
   bulk, bump, claim, cleanData, importFile, extOf, getDoc, insert, link, log, media, nasHeaders, nasUrl, newId, now, readText, save, str, titleOf, view, picksOf, pickIdea } from "./workhouse";
-import { bringTry, elNo, elOf, endTurn, finishTake, isChar, nextStep, notePlan, recastStep, saveNewLook, saveNewVoice, savePreview, saveSheet, startTake } from "./engine";
+import { bringTry, saveMusic, elNo, elOf, endTurn, finishTake, isChar, nextStep, notePlan, recastStep, saveNewLook, saveNewVoice, savePreview, saveSheet, startTake } from "./engine";
 import { nextRequest, report } from "./start";
 
 const HOUR = 3600_000;
@@ -403,16 +403,23 @@ const TOOLS: Record<string, Tool> = {
     run: (env, me, a) => finishTake(env, me, a),
   },
   save_cut: {
-    title: "Save the finished cut", description: "Saves the put-together video of an episode from its Higgsfield link, for everyone to watch and approve. Save a fix as a new version: same title with v2, v3.", write: true, need: ["episode_id", "url"], props: { episode_id: S("Episode id"), url: S("The Higgsfield link to the finished .mp4"), title: S("Title, with v2 for a second version (optional)"), done_by: OWN },
+    title: "Save the finished cut", description: "Saves the put-together video of an episode from its Higgsfield link, for everyone to watch and approve. Save a fix as a new version: same title with v2, v3. With rough true it saves a rough cut of the clips made so far, which a person asked for on the episode.", write: true, need: ["episode_id", "url"], props: { episode_id: S("Episode id"), url: S("The Higgsfield link to the finished .mp4"), title: S("Title, with v2 for a second version (optional)"), rough: { type: "boolean", description: "true for a rough cut of the clips made so far, when next_step asked for one" }, done_by: OWN },
     async run(env, me, a) {
-      const e = await need(env, a.episode_id, "episode"), id = newId(), title = str(a.title, 200) || titleOf(e.data);
+      const e = await need(env, a.episode_id, "episode"), id = newId(), rough = a.rough === true, title = str(a.title, 200) || (rough ? `Rough cut of ${titleOf(e.data)}` : titleOf(e.data));
       if (!/\.(mp4|mov|webm)(\?|$)/i.test(str(a.url, 1000))) throw new Fail(400, "That is not a link to a video.");
-      await importFile(env, me.email, { id, url: a.url, name: title, show_id: e.show_id, episode_id: e.id, quiet: true, data: { type: "episode", title } });
-      await save(env, me.email, await getDoc(env, e.id), { set: { stage: "Edit" } });
-      await env.DB.batch([wrote(env, me, id, `finished a cut of "${titleOf(e.data)}"`), bump(env)]);
-      await endTurn(env, me, e.id, "cut", { what: "Put the cut together", ref: id, by: a.done_by });
-      return `Saved the cut [id ${id}]. It is on the Watch tab for everyone to approve. ${SEE}`;
+      if (rough && !e.data.roughAskAt) throw new Fail(409, "Nobody asked for a rough cut of this episode. A person asks on the episode in the Workhouse. Nothing was saved.");
+      await importFile(env, me.email, { id, url: a.url, name: title, show_id: e.show_id, episode_id: e.id, quiet: true, data: { type: rough ? "rough" : "episode", title } });
+      if (rough) await env.DB.prepare("UPDATE work_docs SET data = json_remove(data, '$.roughAskBy', '$.roughAskAt') WHERE id = ?").bind(e.id).run();
+      else await save(env, me.email, await getDoc(env, e.id), { set: { stage: "Edit" } });
+      await env.DB.batch([wrote(env, me, id, rough ? `joined a rough cut of "${titleOf(e.data)}"` : `finished a cut of "${titleOf(e.data)}"`), bump(env)]);
+      await endTurn(env, me, e.id, "cut", { what: rough ? "Joined a rough cut" : "Put the cut together", ref: id, by: a.done_by });
+      return rough ? `Saved the rough cut [id ${id}]. It is on the episode in the Workhouse, above the clips, for the person to watch. ${SEE}` : `Saved the cut [id ${id}]. It is on the Watch tab for everyone to approve. ${SEE}`;
     },
+  },
+  save_music: {
+    title: "Save music a person asked for", description: "Only when a person asked for music on an episode in the Workhouse. Saves one take from its Higgsfield result link. It waits on the episode until a person has listened and picked it. Say the price and get a yes before making it.", write: true, need: ["episode_id", "url"],
+    props: { episode_id: S("Episode id"), url: S("The Higgsfield result link of the music, a sound file"), title: S("A short name for this take (optional)"), prompt: S("The prompt it was made with"), model: S("Model and settings") },
+    async run(env, me, a) { return saveMusic(env, me, await need(env, a.episode_id, "episode"), a); },
   },
   change_shot: {
     title: "Change one shot", description: "Changes what we see, the line, seconds, prompt or cast of one storyboard shot. Changing anything but the prompt or cast after the plan was approved means it has to be approved again.", write: true, need: ["shot_id"], props: { shot_id: S("Shot id"), what: S("What we see"), line: S("The line"), seconds: { type: "number", description: "How long" }, prompt: S("The full prompt"), place: S("Where it is"), setup: S("The name of its framing"), cast: { type: "array", items: { type: "string" }, maxItems: 12, description: "Names of the characters in it" } },

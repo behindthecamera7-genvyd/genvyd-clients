@@ -458,3 +458,4 @@ section.folded>:not(.foldhead){display:none}section.folded{padding-bottom:0}
 .spotbar{position:relative;height:8px;border-radius:6px;background:var(--fill2)}.spotbar i{position:absolute;top:0;bottom:0;border-radius:6px;background:var(--blue)}
 .spotrow{display:flex;align-items:center;gap:10px}.spotrow>span:first-child{min-width:3.2em}.spotrow input[type=range]{flex:1;min-width:0;width:auto;height:36px;min-height:36px;padding:0;border:0;background:none;accent-color:var(--sun);margin:0}.spotrow select{width:auto;max-width:11em;flex:none}
 .linkish{background:none;border:0;padding:0;color:inherit;text-decoration:underline;cursor:pointer;font:inherit}
+.roughrow{align-items:center;gap:10px;flex-wrap:wrap}.musicsec audio{width:100%;max-width:520px}

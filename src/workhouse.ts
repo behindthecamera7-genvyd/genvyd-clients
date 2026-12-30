@@ -11,7 +11,7 @@
  */
 
 import { connectPage } from "./connect";
-import { approveRun, askCast, askPreviews, askRecast, charLook, charVoice, bringTry, keepPart, markLook, markPreview, markShots, markStale } from "./engine";
+import { approveRun, askCast, askPreviews, askRecast, charLook, charVoice, askMusic, askRough, bringTry, keepPart, markLook, markPreview, markShots, markStale } from "./engine";
 import { canStart, recentJobs, startRoute } from "./start";
 
 export type WorkEnv = {
@@ -60,7 +60,7 @@ export const LABEL: Record<string, string> = { show: "show", episode: "episode",
 /** Fields whose old wording is kept, so nobody's writing is ever lost. */
 const KEEP = ["script", "pitch", "prompt", "text", "about", "wire", "spine"];
 /** Set by the server only. */
-const LOCKED = ["voiceAsk", "voiceAskLine", "voiceAskN", "voiceAskBy", "voiceAskAt", "voiceWas", "lockBy", "lockAt", "lockPic", "fixAsk", "fixAskBy", "fixAskAt", "lookNew", "lookNewPrompt", "lookNewBy", "lookNewAt", "lookWas", "lookTry", "path", "parts", "size", "mime", "thumb", "yes", "no", "maker", "makerAt", "keep", "tweak", "toss", "run", "okFile", "okBy", "okAt", "redoWhy", "redoWhat", "redoBy", "redoAt", "newIn", "lookBy", "lookAt", "lookWhy", "lookAskBy", "lookAskAt", "lookPicAt", "castAskBy", "castAskAt", "els", "elsNo", "previewOk", "previewOkAt", "previewWhy", "previewAskBy", "previewsNo", "previewSkip", "previewsAskBy", "previewsAskAt", "recast", "previewNote", "previewNoteBy", "previewNoteAt", "previewFix", "previewWas", "previewTouch", "rejected", "tryOf", "goodUntil", "cutAt", "tailOf", "retryAt", "keptFor", "overruled", "overruledBy", "overruledAt", "wholeSecs", "cutFrom", "restOf", "endPic", "startOf", "voiceFrom", "lineWas"];
+const LOCKED = ["voiceAsk", "voiceAskLine", "voiceAskN", "voiceAskBy", "voiceAskAt", "voiceWas", "lockBy", "lockAt", "lockPic", "fixAsk", "fixAskBy", "fixAskAt", "lookNew", "lookNewPrompt", "lookNewBy", "lookNewAt", "lookWas", "lookTry", "path", "parts", "size", "mime", "thumb", "yes", "no", "maker", "makerAt", "keep", "tweak", "toss", "run", "okFile", "okBy", "okAt", "redoWhy", "redoWhat", "redoBy", "redoAt", "newIn", "lookBy", "lookAt", "lookWhy", "lookAskBy", "lookAskAt", "lookPicAt", "castAskBy", "castAskAt", "els", "elsNo", "previewOk", "previewOkAt", "previewWhy", "previewAskBy", "previewsNo", "previewSkip", "previewsAskBy", "previewsAskAt", "recast", "previewNote", "previewNoteBy", "previewNoteAt", "previewFix", "previewWas", "previewTouch", "rejected", "tryOf", "goodUntil", "cutAt", "tailOf", "retryAt", "keptFor", "overruled", "overruledBy", "overruledAt", "wholeSecs", "cutFrom", "restOf", "endPic", "startOf", "voiceFrom", "lineWas", "roughAskBy", "roughAskAt", "musicAsk", "musicAskSecs", "musicAskN", "musicAskBy", "musicAskAt", "musicFile", "musicWas", "musicAt"];
 /** "I'm making this" lasts two days, so a forgotten one does not block the other person. */
 export const CLAIM_FOR = 2 * 24 * 3600_000;
 const IMPORT_HOSTS = ["d8j0ntlcm91z4.cloudfront.net", "d2ol7oe51mr4n9.cloudfront.net"];
@@ -345,6 +345,8 @@ async function handle(req: Request, env: WorkEnv, email: string, admin: boolean)
     if (act === "previews") return json(await askPreviews(env, me, d, b));
     if (act === "recast") return json(await askRecast(env, me, d, b));
     if (act === "cut") return json(await keepPart(env, me, d, b));
+    if (act === "rough") return json(await askRough(env, me, d, b));
+    if (act === "music") return json(await askMusic(env, me, d, b));
     // A clip that was thrown out before these were kept, brought in from its Higgsfield link. It never goes on the shot by itself.
     if (act === "try") return json({ ok: true, text: await bringTry(env, me, { shot_id: d.id, url: b.url, good_until: b.good_until }) });
     if (act === "preview") return json(await markPreview(env, me, d, b));

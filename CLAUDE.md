@@ -570,6 +570,15 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   own OK with a price (`fixSheet()`). {v: undo} puts the clip back together while the new part is not made (the pieces go to the trash). The clip job hands over the kept clip and the
   seconds so the maker can extend or edit that clip when the model can (Muse Video 2.0 `video_extend` / `video_edit`), and the cut job says which seconds of each clip to use. Players
   stop at `cutAt` and start at `cutFrom` (`fromAt()`). All of these fields are server only.
+  Fill the picture (engine.ts `FILL`, `EMPTY`): the storyboard, preview, start picture and place jobs carry the framing rules (characters big, wides short, a front, a middle and
+  a back, long walks split into shorter closer shots), the picture jobs let those rules win over a shot's own very wide framing, and the checker throws out an empty start picture
+  while it costs 2 credits. Craft only: never put a show's places or characters in it.
+  A rough cut of what is made so far: `POST doc/:id/rough` {v: go / ""} (`roughAskBy`, `roughAskAt`, server only; page `roughBtn()`, `roughRow()` in Clips made, `roughPanel()`
+  when a part or test is in). `next_step` then hands the editor a free job to join the clips that exist, and `save_cut` with `rough: true` saves it as a file of type `rough`
+  (never a finished cut, refused when nobody asked). Music: `POST doc/:id/music` {v: ask / "" / use / none, note, secs, n, file} (`askMusic()`; `musicAsk`, `musicAskSecs`,
+  `musicAskN`, `musicAskBy`, `musicAskAt`, `musicFile`, `musicWas`, `musicAt`, server only). The page (`musicBox()`, `musicSheet()`, `musicAskWords()`) opens a Claude chat that
+  says the price first; each take is saved with the connector's `save_music` (a file with `musicTry`, refused when nobody asked) and only a person's "Use this music" makes it the
+  episode's `musicFile`. Both cut jobs lay it under the voices, about 20 dB down, and a finished cut older than `musicAt` is joined again.
   Length: `data.mins` on an episode is how long the person wants the story, in minutes (`lengthSheet()` on the page: a short, one part, a full episode, or any number; the
   connector's `start_episode`, `save_episode` and `save_concept` take `minutes`). The script, storyboard and wireframe jobs carry it, and the page says so when the storyboard
   misses it by more than 15%. Long takes: shots run 4 to 30 seconds, talking scenes as steady shots. Setups: shots with the same `data.setup` in the same place share one start

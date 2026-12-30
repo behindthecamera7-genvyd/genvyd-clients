@@ -922,7 +922,7 @@
   const openShots = (e) => okShots(e).filter((s) => !isDone(s));
   const nextCost = (e) => { const l = openShots(e); return l.length ? Math.min(...l.map((s) => shotCost(e, s))) : 0; };
   /** The cut is behind when clips newer than it are all in: a change was made after it was joined. */
-  const cutBehind = (e) => { const v = videos(e), l = shots(e.id); if (!v.length || !l.length || !l.every(isDone)) return false; const last = Math.max(...v.map((f) => f.created_at)); return l.some((x) => doc(x.data.file).created_at > last); };
+  const cutBehind = (e) => { const v = videos(e), l = shots(e.id); if (!v.length || !l.length || !l.every(isDone)) return false; const last = Math.max(...v.map((f) => f.created_at)); return l.some((x) => doc(x.data.file).created_at > last) || Number(e.data.musicAt) > last; };
   /** Sections for watching and approving: blocks of about half a minute (a minute on long episodes), cut where a shot ends. */
   function sectionsOf(e) {
     const l = shots(e.id), total = l.reduce((n, x) => n + shotSecs(x), 0), B = total > 240 ? 60 : 30; let out = [], t = 0;
@@ -1104,8 +1104,8 @@
         want && Math.abs(runs - want) > want * 0.15 ? h("p", { class: "sm" }, `The storyboard runs ${clock(runs)} and you asked for about ${clock(want)}. `, h("button", { type: "button", class: "link", onclick: () => lengthSheet(e) }, "Change the length"), " or ask for changes.") : null,
         sofar(),
         btn(test ? (going ? "Finish the test" : `Test ${count(n, "shot")} first`) : "OK, make it", () => okSheet(e), "hot big"), changes(), h("p", { class: "sm muted" }, test ? "Nothing is spent until you set a limit on the next screen. You can pick a part of the episode or all of it there instead." : "Nothing is spent until you set a limit on the next screen. You can make just a part of it first.")); }
-    if (at === 4 && testDone(e) && kind === "test") return box("THE TEST IS IN", 1, h("p", { class: "lead" }, `Watch the ${count(only.length, "test clip")}. If one is wrong, press Needs changes on that clip. If you like the look, make the rest.`), clipCards(e, only.map((id) => doc(id)).filter((x) => x && isClip(x))), meter(), btn("Make the next part", () => okSheet(e, true), "hot big"));
-    if (at === 4 && testDone(e)) return box("THIS PART IS IN", 1, h("p", { class: "lead" }, "Watch it in Sections below. Approve it or say what to change, then make the next part."), meter(), btn("Make the next part", () => okSheet(e, true), "hot big"), toSecs());
+    if (at === 4 && testDone(e) && kind === "test") return box("THE TEST IS IN", 1, h("p", { class: "lead" }, `Watch the ${count(only.length, "test clip")}. If one is wrong, press Needs changes on that clip. If you like the look, make the rest.`), clipCards(e, only.map((id) => doc(id)).filter((x) => x && isClip(x))), meter(), btn("Make the next part", () => okSheet(e, true), "hot big"), roughPanel(e));
+    if (at === 4 && testDone(e)) return box("THIS PART IS IN", 1, h("p", { class: "lead" }, "Watch it in Sections below. Approve it or say what to change, then make the next part."), meter(), btn("Make the next part", () => okSheet(e, true), "hot big"), roughPanel(e), toSecs());
     // A clip the checker threw out comes first: the person looks before anything more is spent on that shot, and before any talk of the limit.
     const lw = at === 4 && mine ? lookWaits(e) : [];
     if (lw.length) { const s0 = lw[0], rest = openShots(e).filter((s) => !lw.includes(s)), oc = rest.length ? Math.min(...rest.map((s) => shotCost(e, s))) : 0, can = rest.length > 0 && round(r.cap - used) >= oc;
@@ -1890,12 +1890,67 @@ Then tell me they are on the episode page, under Characters in this episode, whe
           h("div", { class: "stack grow" }, h("strong", { class: "sm" }, `Shot ${n}`, h("span", { class: "muted" }, `, ${count(shotSecs(s), "second")}${t.length > 1 ? `, ${t.length} tries` : ""}`)), has ? h("span", { class: "sm muted" }, "This shot has a clip now.") : again ? h("span", { class: "sm muted" }, "You asked for the whole shot again.") : null,
             why && !has ? h("p", { class: "sm clamp3" }, why) : null, h("div", { class: "row" }, btn(has ? "Watch it" : "Watch it and decide", () => keepSheet(e, s, t), has || again ? "small" : "small hot")))); })));
   }
+  // ---- a rough cut of what is made so far, and the episode's music ----------------
+  const roughs = (e) => files((f) => f.episode_id === e.id && f.data.type === "rough" && isVid(f)).sort((a, b) => b.created_at - a.created_at);
+  const roughWords = (e) => "Use my Workhouse connector and my Higgsfield connector. " + engineAsk(e) + " I asked for a rough cut of the clips that are made so far. It is free: spend no credits and make nothing new.";
+  /** One tap: writes the ask down and starts Claude on it. It costs nothing, so there is no price to approve. */
+  function roughBtn(e, label, cls = "small") {
+    const ask = () => api(`doc/${e.id}/rough`, { v: "go" }).then(() => sync(true));
+    if (!S.start) return h("a", { class: "btn " + cls, target: "_blank", rel: "noopener", href: "https://claude.ai/new?q=" + encodeURIComponent(roughWords(e)), onclick: () => { ask().catch(() => {}); } }, label);
+    return openJob() ? h("span", { class: "sm muted" }, "Your Claude is busy. Ask for the rough cut when it is done.") : btn(label, guard(async () => { await ask(); await flush(); await startHere(roughWords(e), e.id); }), cls);
+  }
+  const roughPanel = (e) => { const made = shots(e.id).filter(isClip); if (videos(e).length || made.length < 2) return null; const rc = roughs(e)[0];
+    return rc ? btn([icon("play"), "Watch the rough cut"], () => openFile(rc.id, roughs(e).map((x) => x.id)), "wide") : roughBtn(e, e.data.roughAskAt ? "Start Claude on the rough cut" : "Join it into a rough cut, free", "wide"); };
+  /** The rough cut on the episode: watch it, or have the clips that are made joined, for free. */
+  function roughRow(e, made) {
+    if (videos(e).length || made.length < 2) return null;
+    const rc = roughs(e)[0], newer = rc ? made.filter((x) => doc(x.data.file).created_at > rc.created_at).length : 0;
+    return h("div", { class: "row roughrow" }, rc ? [btn([icon("play"), "Watch the rough cut"], () => openFile(rc.id, roughs(e).map((x) => x.id)), "small hot"), h("span", { class: "sm muted" }, title(rc) + (newer ? `. ${count(newer, "clip")} changed since.` : "")), newer || Number(e.data.musicAt) > rc.created_at ? roughBtn(e, "Join it again, free") : null]
+      : e.data.roughAskAt ? [h("span", { class: "sm muted" }, "A rough cut is asked for."), roughBtn(e, "Start Claude on it")]
+      : [roughBtn(e, "Join these into a rough cut, free"), h("span", { class: "sm muted" }, "One video of what is made so far. No credits.")]);
+  }
+  const MUSIC_HOW = "Gentle, warm and slow, for a calm kids' cartoon. Soft marimba, ukulele and light bells. No words, no singing, nothing sudden or loud.";
+  const musicAskWords = (e, note, secs, n) => `Use my Workhouse connector and my Higgsfield connector. Make background music for my episode "${title(e)}" (episode id ${e.id}). How it should sound: ${note} Length: ${secs} seconds. Takes to choose from: ${n}. It plays quietly under the whole episode, under the voices, so it has no words and no singing, stays steady with no sudden loud parts, and loops cleanly from its end back to its start. Read what look_guide says about music. Use Higgsfield's music model for a music bed without words (use_case music_bed, instrumental). Get the price for all the takes first, tell me the price and how many credits I will have left, and wait for my yes before you make anything. Then save each take with save_music (episode_id, url, title, prompt, model) and tell me they are on the episode to listen to. Change nothing else in the Workhouse.`;
+  /** Ask Claude for the episode's music: how it sounds, how long, how many takes. It has its own price, said in the chat first. */
+  function musicSheet(e) {
+    const note = h("textarea", { rows: 3, maxlength: 1000, "aria-label": "How the music should sound" }); note.value = e.data.musicAsk || MUSIC_HOW;
+    let secs = 60, n = 1;
+    const go = h("a", { class: "btn hot", target: "_blank", rel: "noopener", href: "https://claude.ai/new", onclick: (ev) => { const a = note.value.trim(); if (!a) { ev.preventDefault(); note.focus(); return toast("Say how the music should sound first."); }
+      go.href = "https://claude.ai/new?q=" + encodeURIComponent(musicAskWords(e, a, secs, n)); api(`doc/${e.id}/music`, { v: "ask", note: a, secs, n }).then(() => sync(true)).catch((x) => toast(x.message || "That did not save.")); d.close(); } }, "Have Claude make it");
+    const d = modal(`Music for ${title(e)}`, h("div", { class: "stack" },
+      h("p", { class: "muted" }, "Claude makes the music in a chat and puts each take on this episode. You listen and pick one. It then goes under the whole cut, always well under the voices."),
+      h("label", { class: "stack" }, "How should it sound?", note),
+      h("strong", {}, "How long"), seg("How long", [["30", "30 seconds"], ["60", "1 minute"], ["120", "2 minutes"]], "60", (v) => { secs = Number(v); }),
+      h("p", { class: "sm muted" }, "One piece loops under the whole episode, so it does not have to be as long as the episode."),
+      h("strong", {}, "How many to choose from"), seg("How many takes", [["1", "One"], ["2", "Two"]], "1", (v) => { n = Number(v); }),
+      h("p", { class: "sm muted" }, "A minute of music cost about 9 credits on December 30, 2026. Claude tells you the real price first and waits for your yes."),
+      h("div", { class: "row" }, go, btn("Cancel", () => d.close()))), { light: true });
+  }
+  /** The music of an episode, on the episode: what is picked, takes to listen to, and the ways to get one. */
+  function musicBox(e) {
+    if (!shots(e.id).length) return null;
+    const f = doc(e.data.musicFile), has = f && isAud(f), asked = e.data.musicAsk, kit = { episode_id: e.id, show_id: e.show_id || "" };
+    const tries = asked ? files((x) => x.episode_id === e.id && x.data.musicTry && isAud(x) && x.id !== e.data.musicFile && x.created_at >= (Number(e.data.musicAskAt) || 0)).reverse() : [];
+    const use = (id, say) => guard(async () => { await api(`doc/${e.id}/music`, { v: "use", file: id }); await sync(true); toast(say || "That is this episode's music now. It goes under the next cut."); });
+    const own = () => { const all = files((x) => isAud(x) && !x.data.voiceTry && !x.data.character && (x.episode_id === e.id || x.data.musicTry || /music|song|theme/i.test(title(x))));
+      const d = modal("Pick the music", [h("p", { class: "muted" }, "A sound file with no talking in it. It plays quietly under the whole cut."), h("div", { class: "row" }, btn([icon("file"), "Upload new"], () => { d.close(); chooseFiles({ ...kit, type: "audio", then: async (id) => { await api(`doc/${e.id}/music`, { v: "use", file: id }); await sync(true); } }); }, "hot")),
+        all.map((x) => h("div", { class: "row voicerow" }, h("div", { class: "grow stack" }, h("strong", {}, title(x)), h("audio", { controls: true, preload: "none", src: src(x) })), btn("Use this", guard(async () => { await api(`doc/${e.id}/music`, { v: "use", file: x.id }); d.close(); await sync(true); }), "small hot")))], { cls: "wide" }); };
+    const waiting = asked ? h("div", { class: "lookbox voicebox" }, h("strong", {}, tries.length ? `${count(tries.length, "new piece")} of music to listen to` : "Claude was asked for music"), h("p", { class: "sm muted" }, `Asked for: ${asked}`),
+      tries.map((x, i) => h("div", { class: "row voicerow" }, h("div", { class: "grow stack" }, h("span", { class: "sm" }, `Take ${i + 1}`), h("audio", { controls: true, preload: "none", src: src(x) })), btn("Use this music", use(x.id), "small hot"))),
+      h("div", { class: "row" }, tries.length ? btn("Try again", () => musicSheet(e), "small") : h("a", { class: "btn small", target: "_blank", rel: "noopener", href: "https://claude.ai/new?q=" + encodeURIComponent(musicAskWords(e, asked, Number(e.data.musicAskSecs) || 60, Number(e.data.musicAskN) || 1)) }, "Open the chat again"),
+        btn(tries.length ? (has ? "Keep the one it has" : "None of these") : "Never mind", guard(async () => { await api(`doc/${e.id}/music`, { v: "" }); await sync(true); }), "small"))) : null;
+    return h("section", { class: "stack musicsec" }, h("div", { class: "row end" }, h("h2", {}, "Music"), h("span", { class: "muted sm" }, has ? "Picked" : asked ? "Asked for" : "None yet")),
+      has ? [h("audio", { controls: true, preload: "none", src: src(f) }), h("p", { class: "sm muted narrow" }, `${title(f)}. It goes under the whole cut, always well under the voices.` + (videos(e).length && cutBehind(e) ? " The cut was joined before this was picked, so Claude can join it again." : ""))]
+        : h("p", { class: "sm muted narrow" }, "No music yet. The clips are made without music on purpose, so one piece can go under the whole cut. Until one is picked, the cut has none."),
+      waiting,
+      h("div", { class: "row" }, asked ? null : btn(has ? "Make a new one with Claude" : "Have Claude make the music", () => musicSheet(e), has ? "small" : "small hot"), btn(has ? "Change" : "Use a file of my own", own, "small"), has ? btn("Take it off", guard(async () => { await api(`doc/${e.id}/music`, { v: "none" }); await sync(true); }), "small") : null));
+  }
   /** Every shot that has its clip, in story order, right on the episode: watch one, say it looks good, or ask for a change on that exact clip. */
   function clipsBox(e) {
     const all = shots(e.id), made = all.filter(isClip); if (!made.length) return null;
     const asked = made.filter(redo).length, okd = made.filter(isOk).length;
     return h("section", { class: "stack clipsec" }, h("div", { class: "row end" }, h("h2", {}, "Clips made"), h("span", { class: "muted sm" }, `${made.length} of ${count(all.length, "shot")}` + (asked ? `, ${asked} with changes asked` : okd ? `, ${okd} approved` : ""))),
-      h("p", { class: "sm muted narrow" }, "Every shot that has its clip, in story order. Tap one to watch it. Looks good and Needs changes are about that exact clip."), clipCards(e, made, true));
+      h("p", { class: "sm muted narrow" }, "Every shot that has its clip, in story order. Tap one to watch it. Looks good and Needs changes are about that exact clip."), roughRow(e, made), clipCards(e, made, true));
   }
   /** A section of the episode page that folds down to its heading. The choice is kept on this device, for every episode. */
   function foldable(sec, key) {
@@ -1936,7 +1991,7 @@ Then tell me they are on the episode page, under Characters in this episode, whe
     const scenes = scenesOf(e.id).filter((s) => s.head).length, secs = list.reduce((n, s) => n + shotSecs(s), 0);
     const row = (tabName, t, sub) => h("a", { class: "rowlink", href: `#${base}/${tabName}` }, h("strong", { class: "grow" }, t), h("span", { class: "muted" }, sub), icon("next"));
     return [h("div", { class: "top" }, crumb(showHash(e.show_id, "episodes"), "Episodes"), h("div", { class: "row nowrap" }, h("div", { class: "grow" }, quiet(e, "title", note, { class: "quiet h1", "aria-label": "Episode title" })), note, ibtn("more", "More", more)), sixPills(e)),
-      h("div", { class: "epmain" }, h("div", { class: "stack stagebox" }, stage), panel(e)), previewNeed(e), foldable(triesBox(e), "tries"), foldable(storyBox(e), "story"), foldable(castBox(e), "cast"), foldable(clipsBox(e), "clips"), foldable(previewBox(e), "previews"), foldable(sectionsBox(e), "parts"),
+      h("div", { class: "epmain" }, h("div", { class: "stack stagebox" }, stage), panel(e)), previewNeed(e), foldable(triesBox(e), "tries"), foldable(storyBox(e), "story"), foldable(castBox(e), "cast"), foldable(clipsBox(e), "clips"), foldable(musicBox(e), "music"), foldable(previewBox(e), "previews"), foldable(sectionsBox(e), "parts"),
       h("div", { class: "rows" }, row("script", "Script", scriptOf(e) ? (scenes ? count(scenes, "scene") : "Written") : "Not written yet"), row("shots", "Storyboard", list.length ? `${count(list.length, "shot")}, ${clock(secs)}` : "No shots yet"),
         fs.length ? row("files", "Files", count(fs.length, "file")) : null),
       foldable(h("section", { class: "stack epnotes" }, h("div", { class: "row end" }, h("h2", {}, "Notes"), others().length ? h("button", { type: "button", class: "link", onclick: () => tell(doc(e.id) || e) }, others().length > 1 ? "Send it to someone" : `Send it to ${others()[0].name}`) : null),
