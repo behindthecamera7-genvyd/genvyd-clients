@@ -1271,6 +1271,27 @@
     return h("div", { class: "prevcall" }, h("p", { class: "sm grow" }, bare ? [h("strong", {}, `${count(bare, "shot")} ${bare === 1 ? "has" : "have"} no picture yet. `), `Preview pictures are free: Claude makes one for each framing with the free picture model, so you can see the storyboard before anything is paid for. ${e.data.previewsNo ? `The last try from ${name(e.data.previewsNo)}'s background helper could not get them free. ` : ""}${CHATONLY}`] : null,
       wait ? h("span", {}, `${bare ? " " : ""}${count(wait, "preview")} to look at. `, h("a", { href: "#episode-" + e.id }, "Say Looks right or Needs changes on the episode page.")) : null, !bare && !wait ? `${count(made, "preview picture")} on this storyboard.` : null, e.data.previewNote ? h("span", { class: "muted" }, ` Your note for every picture: ${e.data.previewNote}`) : null), made ? btn("Redo all with changes", () => redoSheet(e), "small") : null, bare ? previewBtn(e, wait || list.some((s) => doc(s.data.preview)) ? "Make the rest, free" : "Make preview pictures, free", "hot") : null);
   }
+  /** One preview picture with its two answers. Used in the list of all previews and in "Answer these first". */
+  function prevCard(e, g) {
+    const s = g.shots[0], ok = !!s.data.previewOk, ask = s.data.previewWhy, used = g.shots.some((x) => x.data.file === g.f.id);
+    const say = (v) => guard(async () => { await api(`doc/${s.id}/preview`, { v }); await sync(true); if (v === "yes") toast("It is the start picture now, so that one is not paid for."); });
+    return h("div", { class: "prev" + (ok ? " ok" : ask ? " ask" : "") }, h("button", { type: "button", class: "prevpic", "aria-label": "Open the picture", onclick: () => openFile(g.f.id) }, still(g.f) || icon("file")),
+      h("div", { class: "stack" }, h("strong", {}, g.nums.length > 1 ? `Shots ${andList(g.nums.map(String))}` : `Shot ${g.nums[0]}`), h("span", { class: "sm muted what" }, s.data.what || ""),
+        ok ? h("span", { class: "sm hfline on" }, `${name(s.data.previewOk)} says it looks right.${used ? " It is the start picture, so that one is not paid for." : ""}`) : ask ? h("span", { class: "sm" }, `${name(s.data.previewAskBy)} asked: ${ask}`) : null,
+        h("div", { class: "row" }, !ok && btn("Looks right", say("yes"), "small hot"), !ask && btn("Needs changes", () => askPreview(s), "small"), ask ? redoOne(e, s) : null, (ok || ask) && btn("Undo", say(""), "small"))));
+  }
+  /** The previews that hold up what was approved: Claude pays for nothing on a shot whose preview nobody answered. They sit at the top of the episode
+   *  with both answers, so a test or a plan is one or two taps from starting. */
+  function previewNeed(e) {
+    const r = e.data.run; if (!r || !e.data.previewsAskAt) return null;
+    const l = shots(e.id), only = Array.isArray(r.only) && r.only.length ? r.only : null, groups = new Map();
+    l.forEach((s, i) => { if (only && !only.includes(s.id)) return; const f = doc(s.data.preview); if (!f || !isImg(f) || doc(s.data.file) || s.data.previewOk || s.data.previewWhy) return; const g = groups.get(f.id) || { f, shots: [], nums: [] }; g.shots.push(s); g.nums.push(i + 1); groups.set(f.id, g); });
+    const list = [...groups.values()]; if (!list.length) return null;
+    const all = guard(async () => { for (const g of list) await api(`doc/${g.shots[0].id}/preview`, { v: "yes" }); await sync(true); toast("They are the start pictures now, so those are not paid for. Press the button to go on."); });
+    return h("section", { class: "stack prevneed" }, h("div", { class: "row end" }, h("h2", {}, "Answer these first"), list.length > 1 ? btn("They all look right", all, "small hot") : null),
+      h("p", { class: "sm narrow" }, `${only ? "The shots you approved" : "Shots in your plan"} have ${list.length === 1 ? "a free preview picture" : `${list.length} free preview pictures`} nobody answered yet, so Claude is waiting. Looks right makes the preview the start picture, and that picture is not paid for. Needs changes leaves a note, and Claude makes a new start picture with it. Then press the button again.`),
+      h("div", { class: "prevgrid" }, list.map((g) => prevCard(e, g))));
+  }
   function previewBox(e) {
     const l = shots(e.id); if (!l.length || !e.data.wire) return null;
     const groups = new Map();
@@ -1279,12 +1300,7 @@
     if (!list.length && run && !bare) return null;
     const askd = !!e.data.previewsAskAt, want = (v) => guard(async () => { await api(`doc/${e.id}/previews`, { v }); await sync(true); toast(v ? "Claude makes them first the next time it runs on this episode." : "Taken back."); });
     const flip = (v) => guard(async () => { await api("doc/" + e.id, { set: { noPreviews: v } }); await sync(true); });
-    const card = (g) => { const s = g.shots[0], ok = !!s.data.previewOk, ask = s.data.previewWhy, used = g.shots.some((x) => x.data.file === g.f.id);
-      const say = (v) => guard(async () => { await api(`doc/${s.id}/preview`, { v }); await sync(true); if (v === "yes") toast("It is the start picture now, so that one is not paid for."); });
-      return h("div", { class: "prev" + (ok ? " ok" : ask ? " ask" : "") }, h("button", { type: "button", class: "prevpic", "aria-label": "Open the picture", onclick: () => openFile(g.f.id) }, still(g.f) || icon("file")),
-        h("div", { class: "stack" }, h("strong", {}, g.nums.length > 1 ? `Shots ${andList(g.nums.map(String))}` : `Shot ${g.nums[0]}`), h("span", { class: "sm muted what" }, s.data.what || ""),
-          ok ? h("span", { class: "sm hfline on" }, `${name(s.data.previewOk)} says it looks right.${used ? " It is the start picture, so that one is not paid for." : ""}`) : ask ? h("span", { class: "sm" }, `${name(s.data.previewAskBy)} asked: ${ask}`) : null,
-          h("div", { class: "row" }, !ok && btn("Looks right", say("yes"), "small hot"), !ask && btn("Needs changes", () => askPreview(s), "small"), ask ? redoOne(e, s) : null, (ok || ask) && btn("Undo", say(""), "small")))); };
+    const card = (g) => prevCard(e, g);
     const notFree = () => h("div", { class: "row" }, h("p", { class: "sm grow" }, `The last try, from ${name(e.data.previewsNo)}'s background helper, could not get them free, so none were made. ${CHATONLY}`), previewBtn(e, list.length ? "Make the rest" : "Make preview pictures"));
     const okN = list.filter((g) => g.shots[0].data.previewOk).length;
     return h("section", { class: "stack prevsec" }, h("div", { class: "row end" }, h("h2", {}, "Preview pictures"), h("div", { class: "row" }, h("span", { class: "muted sm" }, list.length ? `${okN} of ${list.length} look right` : "Free"), list.length ? btn("Redo all with changes", () => redoSheet(e), "small") : null)),
@@ -1742,7 +1758,7 @@
     const scenes = scenesOf(e.id).filter((s) => s.head).length, secs = list.reduce((n, s) => n + shotSecs(s), 0);
     const row = (tabName, t, sub) => h("a", { class: "rowlink", href: `#${base}/${tabName}` }, h("strong", { class: "grow" }, t), h("span", { class: "muted" }, sub), icon("next"));
     return [h("div", { class: "top" }, crumb(showHash(e.show_id, "episodes"), "Episodes"), h("div", { class: "row nowrap" }, h("div", { class: "grow" }, quiet(e, "title", note, { class: "quiet h1", "aria-label": "Episode title" })), note, ibtn("more", "More", more)), sixPills(e)),
-      h("div", { class: "epmain" }, h("div", { class: "stack stagebox" }, stage), panel(e)), storyBox(e), castBox(e), previewBox(e), sectionsBox(e),
+      h("div", { class: "epmain" }, h("div", { class: "stack stagebox" }, stage), panel(e)), previewNeed(e), storyBox(e), castBox(e), previewBox(e), sectionsBox(e),
       h("div", { class: "rows" }, row("script", "Script", scriptOf(e) ? (scenes ? count(scenes, "scene") : "Written") : "Not written yet"), row("shots", "Storyboard", list.length ? `${count(list.length, "shot")}, ${clock(secs)}` : "No shots yet"),
         row("wire", "Rough cartoon", e.data.wire ? "Watch it or change the text behind it" : "Not made yet"), fs.length ? row("files", "Files", count(fs.length, "file")) : null),
       h("section", { class: "stack epnotes" }, h("div", { class: "row end" }, h("h2", {}, "Notes"), others().length ? h("button", { type: "button", class: "link", onclick: () => tell(doc(e.id) || e) }, others().length > 1 ? "Send it to someone" : `Send it to ${others()[0].name}`) : null),

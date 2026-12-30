@@ -601,6 +601,8 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   `previewFix` and rides along), and the old files keep existing with `previewWas` in place of `previewFor`. `only: <shot id>` redoes one framing from its own note ("Redo it now, free").
   On an approved plan none are made by themselves. A person can ask on the episode (`POST doc/:id/previews` {v: go / ""}; `previewsAskBy`, `previewsAskAt` are server only): then
   `next_step` hands out previews for the shots with no picture or clip first, and a shot whose preview nobody answered yet is not handed out for anything paid (`waitsLook()`).
+  When that holds up what was approved, the wait names the shots, and the episode page shows just those previews at the top with both answers and "They all
+  look right" (`previewNeed()`, cards from `prevCard()`; a test only counts its own shots). A shot with only a preview shows it when opened (`openShot()`).
   Spend (`#spend`, `spendPage()`): adds up `work_takes` as credits and dollars by day, episode, kind and person, plus the helpers' minutes from `work_turns`. Dollars need no typing: a credit costs
   the person's Higgsfield plan price divided by its credits (`PLANS` on the page, list prices; `priceOf()`: a typed price in `credit_usd` wins, then the plan, then Plus as a
   marked guess). The plan and the credits left come from the person's Claude, which passes `higgsfield_plan` / `higgsfield_credits` on `next_step` (`notePlan()`,
