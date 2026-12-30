@@ -459,3 +459,8 @@ section.folded>:not(.foldhead){display:none}section.folded{padding-bottom:0}
 .spotrow{display:flex;align-items:center;gap:10px}.spotrow>span:first-child{min-width:3.2em}.spotrow input[type=range]{flex:1;min-width:0;width:auto;height:36px;min-height:36px;padding:0;border:0;background:none;accent-color:var(--sun);margin:0}.spotrow select{width:auto;max-width:11em;flex:none}
 .linkish{background:none;border:0;padding:0;color:inherit;text-decoration:underline;cursor:pointer;font:inherit}
 .roughrow{align-items:center;gap:10px;flex-wrap:wrap}.musicsec audio{width:100%;max-width:520px}
+.scorerows{display:grid;gap:8px}.scorerow{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(60px,1fr) 3.2em minmax(0,1.3fr);gap:12px;align-items:center;padding:12px 14px;border-radius:16px;background:var(--fill)}
+.scorerow .sbar{height:10px;border-radius:6px;background:var(--fill2);overflow:hidden;display:block}.scorerow .sbar i{display:block;height:100%;border-radius:6px;background:var(--sun)}.srate{text-align:right}
+.scoresec .sstate.near{background:var(--sun);color:#1a1228}.scoresec .sstate.warn{background:#b3261e;color:#fff}.sverd .sstate{justify-self:start}
+.novoice{background:var(--fill);border-radius:12px;padding:10px 12px;margin:0}
+@media (max-width:700px){.scorerow{grid-template-columns:1fr 3.2em;grid-template-areas:"name rate" "bar bar" "verd verd"}.scorerow>.stack.grow{grid-area:name}.scorerow .sbar{grid-area:bar}.scorerow .srate{grid-area:rate}.scorerow .sverd{grid-area:verd}}

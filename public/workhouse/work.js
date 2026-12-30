@@ -979,6 +979,12 @@
     modal("Which tool makes the clips", h("div", { class: "stack" }, h("p", { class: "sm muted" }, "This is only for the estimate. Claude checks the real price before every clip."), field("Tool", who), field("Credits a second", price), note), { light: true });
   }
   /** The one place credits get approved: a few test shots first or the whole episode, always with a limit. */
+  /** Who talks in these shots and has no voice sample: each clip would make up a voice for them, so say it before the money is approved. */
+  function noVoiceLine(e, l) {
+    const chars = by("character").filter((c) => !e.show_id || c.show_id === e.show_id), who = [...new Set(l.flatMap((s) => speakersOf(s, chars)).filter((c) => !sampleOf(c) && !c.data.quiet))];
+    if (!who.length) return null;
+    return h("p", { class: "sm novoice" }, h("strong", {}, `${andList(who.map(title))} ${who.length === 1 ? "talks" : "talk"} in these shots with no voice sample. `), `Each clip makes up a voice for ${who.length === 1 ? "them" : "each of them"}, so it can change from shot to shot. To keep it the same, add a voice on `, who.slice(0, 3).map((c, i) => [i ? ", " : "", h("a", { href: "#character-" + c.id }, `${title(c)}'s page`)]), " first.");
+  }
   function okSheet(e, rest) {
     const all = shots(e.id), left = all.filter((s) => !isDone(s)), used = usedOn(e), going = testOpen(e).length > 0, okTest = !rest && canTest(e);
     // A part is everything not made yet up to a point in time. The slider picks the point, shot by shot.
@@ -1021,6 +1027,7 @@
           choice("all", going || used ? "Make all the rest" : "Make the whole episode", whole)) : h("p", {}, whole + (used ? ` ${used} used so far.` : "")),
         mode === "test" && (choosing ? list : h("div", {}, h("button", { type: "button", class: "link", onclick: () => { choosing = true; paint(); } }, "Change the shots"))),
         mode === "part" && howfar,
+        noVoiceLine(e, mine()),
         h("div", { class: "limit" }, h("div", { class: "grow" }, h("strong", {}, "The most it may spend"), h("p", { class: "sm muted" }, (used ? `Retakes count too, and so do the ${used} already used.` : "Retakes, start pictures and place pictures count too.") + (fx ? ` This includes the ${count(fx, "shot")} you asked to change.` : ""))), h("div", { class: "row nowrap" }, btn("\u2212", bump(-5), "sq", { "aria-label": "Lower the limit" }), num, btn("+", bump(5), "sq", { "aria-label": "Raise the limit" }))),
         go1, h("p", { class: "sm muted" }, "Claude stops at the limit and you can stop it sooner. Each shot gets a start picture first, and three bad tries at one shot and it asks you."),
       ].filter(Boolean));
@@ -1592,6 +1599,7 @@ Then tell me they are on the episode page, under Characters in this episode, whe
         h("div", { class: "floornow" }, h("span", { class: "livepill" + (live.length ? " on" : "") }, h("i"), live.length ? `${live.length} working now` : "Everyone is resting"),
           h("div", { class: "floorstats" }, h("span", {}, h("strong", {}, String(today.length)), ` ${today.length === 1 ? "job" : "jobs"} today`), h("a", { href: "#spend" }, h("strong", {}, String(spentToday)), " credits today")))),
       h("div", { class: "crewgrid" }, line.slice(0, 3).map(card), you, line.slice(3).map(card), card(crew("check"))),
+      foldable(scoreBox(), "score"),
       live.length ? sect("Happening now", live.length > 6 ? h("span", { class: "muted sm" }, `Showing 6 of ${live.length}`) : null, h("div", { class: "turns two" }, live.slice(0, 6).map((t) => turnRow(t, { who: true })))) : null,
       fresh.length ? sect("Fresh from the crew", null, h("div", { class: "freshrow" }, fresh.map((t) => { const f = doc(t.ref), r = crew(t.role); return h("button", { type: "button", class: "freshpic", "aria-label": `${t.what}, by ${r.n}`, title: `${t.what}, by ${low(r.n)}`, onclick: () => openFile(f.id) }, pic(f) || icon("play"), isVid(f) ? h("i") : null, h("span", { class: "who" }, crewFace(t.role, "sm"))); }))) : null,
       crewStory() || h("p", { class: "muted pad8" }, "Nobody has had a job yet. When Claude works on an episode, each job shows up here while it happens.")];
@@ -1612,6 +1620,7 @@ Then tell me they are on the episode page, under Characters in this episode, whe
         if (fixWait(e).length) put(0, "You asked for changes. Look at the price and say OK, and Claude makes them.", "Open it", `${T} has changes waiting for your OK`, "Say OK to the changes", `${count(fixWait(e).length, "shot")}, about ${costOf(e, fixWait(e))} credits.`);
         else if (cut) put(1, cut.created_by === me ? "The cut is in. Watch it, then approve it or say what to change." : `${name(cut.created_by)} finished a cut. Watch it and leave a note.`, "Watch the cut", cut.created_by === me ? `The cut of ${T} is in` : `${name(cut.created_by)} finished a cut of ${T}`, "Watch it and leave a note");
         else if (busy) continue;
+        else if (at === 4 && okd && lookWaits(e).length) put(0, "The checker threw out a clip. It is paid for, so watch it before more is spent on that shot.", "Watch it and decide", `${T} has a thrown out clip to look at`, "Watch it and decide", `${count(lookWaits(e).length, "shot")} waiting for you.`);
         else if (at === 4 && okd && testDone(e) && runKind(e) === "part") put(0, "A new part is in. Watch it, approve it or say what to change, then make the next part.", "Watch the part", `A new part of ${T} is in`, "Watch it", `${usedOn(e)} of ${r.cap} credits used.`);
         else if (at === 4 && okd && testDone(e)) put(0, "The test clips are in. Watch them, then make the rest or say what to change.", "Watch the test", `The test clips of ${T} are in`, "Watch them", `${usedOn(e)} of ${r.cap} credits used.`);
         else if (stuck) put(0, `${count(stuck, "shot")} did not work after 3 tries. Say what to change.`, "Open it", `${T} is stuck on ${count(stuck, "shot")}`, "Say what to change");
@@ -1899,6 +1908,33 @@ Then tell me they are on the episode page, under Characters in this episode, whe
     if (!S.start) return h("a", { class: "btn " + cls, target: "_blank", rel: "noopener", href: "https://claude.ai/new?q=" + encodeURIComponent(roughWords(e)), onclick: () => { ask().catch(() => {}); } }, label);
     return openJob() ? h("span", { class: "sm muted" }, "Your Claude is busy. Ask for the rough cut when it is done.") : btn(label, guard(async () => { await ask(); await flush(); await startHere(roughWords(e), e.id); }), cls);
   }
+  // ---- the scoreboard: how often each step gets it right the first time ------------
+  /** Read from the tries that are written down: nothing is typed in. It says which steps are ready to run without a person watching. */
+  function scoreBox() {
+    const span = VIEW.get("scorespan", "30"), from = span === "all" ? 0 : S.now - Number(span) * 864e5;
+    const takes = (S.takes || []).filter((t) => t.created_at >= from && (t.status === "good" || t.status === "bad")).sort((a, b) => a.created_at - b.created_at);
+    const things = new Map(); for (const t of takes) things.set(t.shot_id, [...(things.get(t.shot_id) || []), t]);
+    const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0), sum = (l) => round(l.reduce((n, t) => n + t.credits, 0));
+    const row = (kind) => { const l = [...things.values()].filter((x) => takeKind(x[0]) === kind), first = l.filter((x) => x[0].status === "good").length, done = l.filter((x) => x.some((t) => t.status === "good")), all = l.flat();
+      return { kind, n: l.length, first, rate: pct(first, l.length), tries: done.length ? Math.round((done.flat().length / done.length) * 10) / 10 : 0, lost: sum(all.filter((t) => t.status === "bad")), spent: sum(all) }; };
+    const rows = ["Places", "New characters", "Start pictures", "Voices", "Clips"].map(row).filter((r) => r.n);
+    const verdict = (r) => (r.kind === "Voices" ? ["Not judged", "Nobody in the crew can hear, so only the length is checked. Listen to a few yourself.", ""] : r.n < 8 ? ["Too few to tell", `Needs about ${8 - r.n} more before this means much.`, ""] : r.rate >= 85 ? ["Ready to run by itself", "It gets it right first time almost every time.", "ok"] : r.rate >= 65 ? ["Close", "Most work first time. Keep watching a little longer.", "near"] : ["Needs work", "Too many first tries are thrown out. Keep your eyes on this step.", "warn"]);
+    // Clips by length: long shots are where the money goes when one fails.
+    const clipTakes = takes.filter((t) => takeKind(t) === "Clips"), lens = [["4 to 8 seconds", 0, 8.5], ["9 to 15 seconds", 8.5, 15.5], ["16 to 30 seconds", 15.5, 999]].map(([label, a, b]) => { const l = clipTakes.filter((t) => t.credits > a && t.credits <= b); return { label, n: l.length, good: l.filter((t) => t.status === "good").length, lost: sum(l.filter((t) => t.status === "bad")) }; }).filter((x) => x.n);
+    // The checker against you: clips it threw out that a person used anyway.
+    const thrown = clipTakes.filter((t) => t.status === "bad"), over = files((f) => f.data.overruled && Number(f.data.overruledAt) >= from).length, kept = by("shot").filter((s) => Number(s.data.wholeSecs) > 0 && Number(s.data.cutAt) > 0 && doc(s.data.file)?.data.tryOf && doc(s.data.file).created_at >= from).length;
+    const spent = sum(takes), lost = sum(takes.filter((t) => t.status === "bad")), clips = rows.find((r) => r.kind === "Clips");
+    const say = !takes.length ? "No paid tries in this time, so there is nothing to score yet." : clips ? `${clips.first} of ${count(clips.n, "clip")} passed first try. ${lost} of ${spent} credits went to tries that were thrown out (${pct(lost, spent)}%).` : `${lost} of ${spent} credits went to tries that were thrown out (${pct(lost, spent)}%).`;
+    const why = thrown.slice(-4).reverse();
+    return h("section", { class: "stack scoresec" }, h("div", { class: "row end" }, h("h2", {}, "How well it is working"), seg("How far back", [["7", "7 days"], ["30", "30 days"], ["all", "All time"]], span, (v) => VIEW.set("scorespan", v))),
+      h("p", { class: "lead narrow" }, say),
+      rows.length ? h("div", { class: "scorerows" }, rows.map((r) => { const [v, note, cls] = verdict(r); return h("div", { class: "scorerow" }, h("div", { class: "stack grow" }, h("strong", {}, r.kind), h("span", { class: "sm muted" }, `${r.first} of ${r.n} right first time` + (r.tries ? `, ${r.tries} tries for each one finished` : "") + (r.lost ? `, ${r.lost} credits thrown out` : ""))),
+        h("span", { class: "sbar", role: "img", "aria-label": `${r.rate} percent right first time` }, h("i", { css: { width: Math.max(2, r.rate) + "%" } })), h("strong", { class: "srate" }, r.kind === "Voices" ? "" : r.rate + "%"), h("div", { class: "stack sverd" }, h("span", { class: "sstate " + cls }, v), h("span", { class: "sm muted" }, note))); })) : null,
+      lens.length > 1 || (lens[0] && lens[0].lost) ? h("div", { class: "box narrow stack" }, h("strong", {}, "Clips by length"), lens.map((x) => h("div", { class: "row" }, h("span", { class: "grow" }, x.label), h("span", { class: "sm" }, `${x.good} of ${x.n} tries kept`), h("span", { class: "sm muted" }, x.lost ? `${x.lost} credits thrown out` : "nothing thrown out"))), h("p", { class: "sm muted" }, "A thrown out clip costs its whole length, so long shots are where a miss hurts most.")) : null,
+      thrown.length ? h("div", { class: "box narrow stack" }, h("strong", {}, "The checker and you"), h("p", {}, `The checker threw out ${count(thrown.length, "clip")}.` + (over || kept ? ` You used ${over} of them as they were and kept the good part of ${kept}.` : " You have not used any of them.") + (thrown.length >= 4 && over / thrown.length > 0.25 ? " That is a lot of good clips thrown out, so the checker may be too strict." : "")),
+        h("details", { class: "sm" }, h("summary", {}, "Why the last ones were thrown out"), why.map((t) => h("p", { class: "sm" }, h("a", { href: "#episode-" + t.episode_id }, `${t.what}${doc(t.episode_id) ? " in " + title(doc(t.episode_id)) : ""}`), ": ", String(t.why || "").slice(0, 260))))) : null,
+      h("p", { class: "sm muted narrow" }, "A step is ready to run by itself when at least 8 came out and 85 in 100 were right first time. Until then, keep the stop in front of it. " + ((S.takes || []).length >= 1000 ? "This counts the newest 1,000 tries." : "")));
+  }
   const roughPanel = (e) => { const made = shots(e.id).filter(isClip); if (videos(e).length || made.length < 2) return null; const rc = roughs(e)[0];
     return rc ? btn([icon("play"), "Watch the rough cut"], () => openFile(rc.id, roughs(e).map((x) => x.id)), "wide") : roughBtn(e, e.data.roughAskAt ? "Start Claude on the rough cut" : "Join it into a rough cut, free", "wide"); };
   /** The rough cut on the episode: watch it, or have the clips that are made joined, for free. */
@@ -1984,6 +2020,7 @@ Then tell me they are on the episode page, under Characters in this episode, whe
       ["clock", e.data.date ? `Out ${dateText(e.data.date)}` : "Set the kind, show or release date", () => detailsBox(e)], ["prompt", "Which tool makes the clips", () => toolBox(e)], ["clock", minsOf(e) ? `Length: about ${minsOf(e)} min` : "Pick a length", () => lengthSheet(e)],
       e.data.wire ? ["play", "Old rough cartoon", () => go(base + "/wire")] : null,
       ["clock", e.data.autoRetry ? "Thrown out clips: wait for me to look" : "Thrown out clips: make them again without asking", () => setField(e, "autoRetry", !e.data.autoRetry)],
+      ["play", e.data.noRough ? "When a part is in: join a rough cut by itself" : "When a part is in: do not join a rough cut", () => setField(e, "noRough", !e.data.noRough)],
       [fin ? "back" : "star", fin ? "Not finished after all" : "Mark it finished", () => setField(e, "stage", fin ? "Edit" : "Done")], ["trash", "Move to trash", trashIt(e, () => go(showHash(e.show_id, "episodes"))), "bad"]]);
     const stage = finals.length ? finals.map(playerFor)
       : list.length ? boardStage(e, list)

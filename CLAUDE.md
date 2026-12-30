@@ -579,6 +579,11 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   `musicAskN`, `musicAskBy`, `musicAskAt`, `musicFile`, `musicWas`, `musicAt`, server only). The page (`musicBox()`, `musicSheet()`, `musicAskWords()`) opens a Claude chat that
   says the price first; each take is saved with the connector's `save_music` (a file with `musicTry`, refused when nobody asked) and only a person's "Use this music" makes it the
   episode's `musicFile`. Both cut jobs lay it under the voices, about 20 dB down, and a finished cut older than `musicAt` is joined again.
+  When a part or a test is in, `next_step` hands the rough cut job by itself before it waits (`roughDue`; `data.noRough` on the episode, a normal save from the episode menu,
+  turns that off), so `save_cut` with `rough` is allowed on an approved episode too. The approve sheet names who talks in those shots with no voice sample (`noVoiceLine()`), and
+  Home points at a thrown out clip that waits for a look. Scoreboard (`scoreBox()` on the crew page, folds like the episode sections): from `work_takes` alone, how many of each
+  kind were right first time, tries for each one finished, credits thrown out, clips by length, and how often a person used a clip the checker threw out (`overruled`, kept parts).
+  A step reads "Ready to run by itself" at 8 or more with 85 in 100 right first time. It decides nothing by itself: it tells a person which stop they can take away.
   Length: `data.mins` on an episode is how long the person wants the story, in minutes (`lengthSheet()` on the page: a short, one part, a full episode, or any number; the
   connector's `start_episode`, `save_episode` and `save_concept` take `minutes`). The script, storyboard and wireframe jobs carry it, and the page says so when the storyboard
   misses it by more than 15%. Long takes: shots run 4 to 30 seconds, talking scenes as steady shots. Setups: shots with the same `data.setup` in the same place share one start

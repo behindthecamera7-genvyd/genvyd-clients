@@ -407,7 +407,7 @@ const TOOLS: Record<string, Tool> = {
     async run(env, me, a) {
       const e = await need(env, a.episode_id, "episode"), id = newId(), rough = a.rough === true, title = str(a.title, 200) || (rough ? `Rough cut of ${titleOf(e.data)}` : titleOf(e.data));
       if (!/\.(mp4|mov|webm)(\?|$)/i.test(str(a.url, 1000))) throw new Fail(400, "That is not a link to a video.");
-      if (rough && !e.data.roughAskAt) throw new Fail(409, "Nobody asked for a rough cut of this episode. A person asks on the episode in the Workhouse. Nothing was saved.");
+      if (rough && !e.data.roughAskAt && !e.data.run) throw new Fail(409, "Nobody asked for a rough cut of this episode. A person asks on the episode in the Workhouse. Nothing was saved.");
       await importFile(env, me.email, { id, url: a.url, name: title, show_id: e.show_id, episode_id: e.id, quiet: true, data: { type: rough ? "rough" : "episode", title } });
       if (rough) await env.DB.prepare("UPDATE work_docs SET data = json_remove(data, '$.roughAskBy', '$.roughAskAt') WHERE id = ?").bind(e.id).run();
       else await save(env, me.email, await getDoc(env, e.id), { set: { stage: "Edit" } });
