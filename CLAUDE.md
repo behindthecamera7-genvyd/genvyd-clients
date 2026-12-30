@@ -656,6 +656,13 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   the four angles sheet, remembered per job on the device (`wh-model-new` / `-change` / `-angles`). A free model is told `use_unlim true` and that the
   price must be 0 credits; a paid one, or one typed in by name, must say the price and wait for a yes. Prices in `PIC_MODELS` are a snapshot with its
   date on the page: check Higgsfield (`models_explore`, `estimate_image_cost`) before changing the list.
+  A voice from the page (engine.ts `charVoice()`, `saveNewVoice()`; page `voiceSheet()`, `voiceLine()`): "Have Claude make a voice" posts
+  `POST doc/:id/charvoice` {v: ask, note, line, n (1 to 3)} (`voiceAsk`, `voiceAskLine`, `voiceAskN`, `voiceAskBy`, `voiceAskAt`, server only) and opens
+  a Claude chat (`voiceAskWords()`); `get_character` carries the ask and tells Claude to say the price and wait for a yes. Each take is saved with
+  `save_character` (`character_id`, `new_voice`, `voice_words`, `prompt`, `model`): an audio file with `voiceTry` on the character, refused when nobody
+  asked. Takes made since the ask show in the voice box with players; only a person's "Use this voice" (`v: use`, file) makes one the `voiceFile`
+  (`voiceWas` keeps the old id, `voiceSay` comes from the take's `voiceWords`), so Claude never replaces an approved voice. The sample is the shared
+  voice: every person's Claude makes that character's lines from the same recording, and nothing is saved as a voice in anyone's Higgsfield.
 - This repo is public: never commit scripts, characters, pictures or people's emails here. Content is loaded
   with a starter pack file (`{ app: "workhouse-starter", docs, files, covers }`), safe to load twice.
 

@@ -375,6 +375,38 @@ export async function saveSheet(env: WorkEnv, me: Member, c: View, a: Data): Pro
   await env.DB.batch([env.DB.prepare("UPDATE work_docs SET data = json_set(data, '$.sheet', ?1), updated_at = ?2 WHERE id = ?3").bind(id, t, c.id), log(env, me.email, c.id, `made the four angles of ${name}`), bump(env)]);
   return `Saved as the four angles of ${name}. It shows on the character's page, and every picture job and saved Higgsfield character uses it with the main picture from now on. Tell the person to look at it there: they can replace it or take it off if a view is wrong.`;
 }
+/** A voice for a character, from their page. ask: how they should sound and a line to say (Claude makes the takes in a chat and saves each with
+ *  `saveNewVoice`). use: the take a person picked by ear becomes the voice sample, which is the voice for everyone here. "": never mind. */
+export async function charVoice(env: WorkEnv, me: Member, d: Doc, b: Data): Promise<{ ok: true }> {
+  const c = view(d) as View, v = str(b.v, 8), t = now(), name = titleOf(c.data);
+  if (d.kind !== "character") throw new Fail(400, "That is not a character.");
+  const up = (sql: string, ...binds: unknown[]) => env.DB.prepare(`UPDATE work_docs SET data = ${sql}, updated_by = ?1, updated_at = ?2 WHERE id = ?3`).bind(me.email, t, d.id, ...binds);
+  if (v === "ask") {
+    const note = str(b.note, 1000), line = str(b.line, 600), n = Math.max(1, Math.min(3, Math.round(Number(b.n)) || 1));
+    if (!note) throw new Fail(400, "Say how they should sound.");
+    if (!line) throw new Fail(400, "Give them a line to say.");
+    await env.DB.batch([up("json_set(data, '$.voiceAsk', ?4, '$.voiceAskLine', ?5, '$.voiceAskN', ?6, '$.voiceAskBy', ?1, '$.voiceAskAt', ?2)", note, line, n), log(env, me.email, d.id, `asked for a voice for ${name}: ${note}`), bump(env)]);
+  } else if (v === "") {
+    await env.DB.batch([up("json_remove(data, '$.voiceAsk', '$.voiceAskLine', '$.voiceAskN', '$.voiceAskBy', '$.voiceAskAt')"), bump(env)]);
+  } else if (v === "use") {
+    const f = await getDoc(env, str(b.file, 48)).catch(() => null), fd = f ? (JSON.parse(f.data) as Data) : {};
+    if (!f || f.kind !== "file" || f.deleted !== 0 || !String(fd.mime || "").startsWith("audio/")) throw new Fail(400, "Pick a recording.");
+    const words = str(fd.voiceWords, 400);
+    await env.DB.batch([up(`json_remove(json_set(data, '$.voiceFile', ?4, '$.voiceWas', ?5${words ? ", '$.voiceSay', ?6" : ""}), '$.voiceAsk', '$.voiceAskLine', '$.voiceAskN', '$.voiceAskBy', '$.voiceAskAt')`, f.id, String(c.data.voiceFile || ""), ...(words ? [words] : [])), log(env, me.email, d.id, `picked the voice of ${name}`), bump(env)]);
+  } else throw new Fail(400, "Say ask, use or nothing.");
+  return { ok: true };
+}
+/** One take of a voice a person asked for. It waits on the character's page until a person has listened and picked one: the approved sample is never replaced by Claude. */
+export async function saveNewVoice(env: WorkEnv, me: Member, c: View, a: Data): Promise<string> {
+  const name = titleOf(c.data);
+  if (!c.data.voiceAsk) throw new Fail(409, `Nobody asked for a voice for ${name}. A person asks on the character's page in the Workhouse ("Have Claude make a voice"). Nothing was saved.`);
+  const id = newId();
+  await importFile(env, me.email, { id, url: a.new_voice, name: `${name}, voice to check`, show_id: c.show_id, quiet: true, data: { type: "audio", character: c.id, title: `${name}, voice to check`, prompt: str(a.prompt, 20_000), model: str(a.model, 200), voiceTry: true, voiceWords: str(a.voice_words, 400) } });
+  const f = await getDoc(env, id);
+  if (!String((JSON.parse(f.data) as Data).mime || "").startsWith("audio/")) throw new Fail(400, "A voice has to be a sound file, like .mp3 or .wav. It was saved to the files, but not as a voice.");
+  await env.DB.batch([log(env, me.email, c.id, `made a voice for ${name} to listen to`), bump(env)]);
+  return `Saved. It waits on ${name}'s page for a person to listen. Nothing uses it until they press "Use this voice" there. When all the takes are saved, tell the person they are ready to listen to.`;
+}
 /** What a job says about a character whose look a person locked. */
 export const lockLine = (c: { data: Data }): string => (c.data.lockAt ? "\n  LOCKED LOOK: a person locked this look. Match the picture exactly: same shape, colors, face and size. Change nothing about how they look, whatever the shot asks for." : "");
 async function startCharTake(env: WorkEnv, me: Member, a: Data, cost: number): Promise<string> {
