@@ -504,7 +504,7 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
 - Connect your Claude (`src/connect.ts`, migration 0021): `CONNECT_HOST` (connect.genvyd.com) is a second address on this Worker, NOT behind
   Cloudflare Access. `route()` hands it to `connect()` first, so it can only answer `/mcp`, `/.well-known/*`, `/register`, `/token` and signed
   `/file/` links, and never touches a client table. Sign-in: Claude (OAuth, PKCE) sends the person to `clients.genvyd.com/workhouse/connect/`,
-  behind Access, where they press Allow (`connectPage()`, `/api/work/connect/*`). `appFor()` is the only list of places a code may go. Codes work
+  behind Access, where they press Allow (`connectPage()`, `/api/work/connect/*`). `appFor()` is the only list of places a code may go: Claude's web callback, Grok's (`https://grok.com/connectors-oauth-exchange-code/`, with or without the last slash, the address grok.com registers custom connectors with), and a program on the person's own computer. Exact addresses only. The grant keeps the app's name, and the log says "(with Grok)" or "(with Claude)". Codes work
   once, for 5 minutes; access tokens 1 hour; refresh tokens change on every use and an old one shuts the connection. Only hashes are stored
   (`work_codes`, `work_grants`, `work_keys`), never in backups. Every call checks `work_members` again. Tools read everything a member sees except
   notes between two people, and add work in the person's name ("with Claude" in the log); there is no delete tool, and replacing a script

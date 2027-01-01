@@ -35,12 +35,13 @@ const url64 = (b: ArrayBuffer | Uint8Array) => b64(b).replace(/\+/g, "-").replac
 const sha = async (s: string) => url64(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
 const secret = (prefix: string) => prefix + url64(crypto.getRandomValues(new Uint8Array(32)));
 
-/** Only Claude itself may receive a code: its one web address, or a program on the person's own computer. */
+/** Only an app on this list may receive a code: Claude's web address, Grok's (the callback grok.com registers its custom connectors with), or a program on the person's own computer. Exact addresses, never a pattern. */
 export function appFor(redirect: string): string | null {
   let u: URL;
   try { u = new URL(redirect); } catch { return null; }
   if (u.username || u.password || u.hash) return null;
   if (redirect === "https://claude.ai/api/mcp/auth_callback" || redirect === "https://claude.com/api/mcp/auth_callback") return "Claude";
+  if (redirect === "https://grok.com/connectors-oauth-exchange-code/" || redirect === "https://grok.com/connectors-oauth-exchange-code") return "Grok";
   if (u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1") && u.pathname === "/callback" && !u.search) return "Claude Code on this computer";
   return null;
 }
@@ -121,7 +122,7 @@ async function register(req: Request): Promise<Response> {
   const b = (await req.json().catch(() => null)) as Data | null;
   const list = Array.isArray(b?.redirect_uris) ? (b!.redirect_uris as unknown[]).map(String) : [];
   // Claude Code lists its address without the port it will use.
-  if (!list.length || list.length > 10 || !list.every((r) => appFor(r))) return json({ error: "invalid_redirect_uri", error_description: "Only Claude can connect here." }, 400);
+  if (!list.length || list.length > 10 || !list.every((r) => appFor(r))) return json({ error: "invalid_redirect_uri", error_description: "Only Claude and Grok can connect here." }, 400);
   return json({ client_id: secret("claude-").slice(0, 40), client_id_issued_at: Math.floor(now() / 1000), client_name: str(b!.client_name, 80) || "Claude", redirect_uris: list, token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] }, 201);
 }
 
@@ -160,7 +161,7 @@ async function token(req: Request, env: WorkEnv): Promise<Response> {
 async function whoIs(req: Request, env: WorkEnv): Promise<Member | null> {
   const t = (req.headers.get("authorization") || "").match(/^Bearer (wha_[\w-]{43})$/i)?.[1];
   if (!t) return null;
-  const r = await env.DB.prepare("SELECT m.*, g.id AS gid, g.last_used AS used FROM work_grants g JOIN work_members m ON m.email = g.email WHERE g.access_hash = ? AND g.access_until > ?").bind(await sha(t), now()).first<Member & { gid: string; used: number }>();
+  const r = await env.DB.prepare("SELECT m.*, g.id AS gid, g.last_used AS used, g.app AS via FROM work_grants g JOIN work_members m ON m.email = g.email WHERE g.access_hash = ? AND g.access_until > ?").bind(await sha(t), now()).first<Member & { gid: string; used: number }>();
   if (r && r.used < now() - 60_000) await env.DB.prepare("UPDATE work_grants SET last_used = ? WHERE id = ?").bind(now(), r.gid).run();
   return r;
 }
@@ -259,7 +260,7 @@ function scriptText(lines: View[], cast: Map<string, string>): string {
   let n = 0;
   return lines.sort(byOrd).map(({ data: d }) => (d.t === "scene" ? `\nSCENE ${++n}. ${d.title || ""}` : d.t === "say" ? `${(cast.get(String(d.who)) || String(d.by || "SOMEONE")).toUpperCase()}${d.how ? ` (${d.how})` : ""}: ${d.text || ""}` : d.t === "pause" ? `(${Number(d.secs) || 0} second pause)` : String(d.text || ""))).join("\n").trim();
 }
-const wrote = (env: WorkEnv, me: Member, id: string, text: string) => log(env, me.email, id, `(with Claude) ${text}`);
+const wrote = (env: WorkEnv, me: Member, id: string, text: string) => log(env, me.email, id, `(with ${(me as Member & { via?: string }).via === "Grok" ? "Grok" : "Claude"}) ${text}`);
 /** Asked on the tools the crew saves with. It is only shown on the Crew page. */
 const OWN = { type: "string", enum: ["crew_agent", "fresh_agent", "myself"], description: "Who is doing this job. crew_agent: the saved agent for this role. fresh_agent: another separate agent started just for this job. myself: you are doing it yourself. Say what is true: it only shows on the Crew page." };
 /** What someone is on: what they picked, or else the unfinished episode of theirs that changed last. */
