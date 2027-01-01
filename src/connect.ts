@@ -52,9 +52,9 @@ type Ask = { redirect: string; clientId: string; challenge: string; state: strin
 function readAsk(env: WorkEnv, q: (k: string) => string): Ask {
   const redirect = q("redirect_uri");
   const app = appFor(redirect);
-  if (!app) throw new Fail(400, "This did not come from Claude, so nothing was connected.");
+  if (!app) throw new Fail(400, "This did not come from Claude or Grok, so nothing was connected.");
   const clientId = q("client_id"), challenge = q("code_challenge"), state = q("state");
-  if (q("response_type") !== "code" || q("code_challenge_method") !== "S256" || !/^[\w-]{43}$/.test(challenge) || !/^[\w.-]{6,80}$/.test(clientId) || state.length > 2000) throw new Fail(400, "Claude sent an incomplete request. Go back to Claude and press Connect again.");
+  if (q("response_type") !== "code" || q("code_challenge_method") !== "S256" || !/^[\w-]{43}$/.test(challenge) || !/^[\w.-]{6,80}$/.test(clientId) || state.length > 2000) throw new Fail(400, `${app === "Grok" ? "Grok" : "Claude"} sent an incomplete request. Go back to it and press Connect again.`);
   const resource = q("resource");
   if (resource && resource.replace(/\/+$/, "") !== `${base(env)}/mcp` && resource.replace(/\/+$/, "") !== base(env)) throw new Fail(400, "This request is for another service, so nothing was connected.");
   return { redirect, clientId, challenge, state, app };
