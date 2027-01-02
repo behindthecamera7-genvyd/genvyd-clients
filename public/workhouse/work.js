@@ -922,7 +922,7 @@
   const openShots = (e) => okShots(e).filter((s) => !isDone(s));
   const nextCost = (e) => { const l = openShots(e); return l.length ? Math.min(...l.map((s) => shotCost(e, s))) : 0; };
   /** The cut is behind when clips newer than it are all in: a change was made after it was joined. */
-  const cutBehind = (e) => { const v = videos(e), l = shots(e.id); if (!v.length || !l.length || !l.every(isDone)) return false; const last = Math.max(...v.map((f) => f.created_at)); return l.some((x) => doc(x.data.file).created_at > last) || Number(e.data.musicAt) > last; };
+  const cutBehind = (e) => { const v = videos(e), l = shots(e.id); if (!v.length || !l.length || !l.every(isDone)) return false; const last = Math.max(...v.map((f) => f.created_at)); return l.some((x) => doc(x.data.file).created_at > last) || Number(e.data.musicAt) > last || Number(e.data.polishAskAt) > last; };
   /** Sections for watching and approving: blocks of about half a minute (a minute on long episodes), cut where a shot ends. */
   function sectionsOf(e) {
     const l = shots(e.id), total = l.reduce((n, x) => n + shotSecs(x), 0), B = total > 240 ? 60 : 30; let out = [], t = 0;
@@ -1908,6 +1908,34 @@ Then tell me they are on the episode page, under Characters in this episode, whe
     if (!S.start) return h("a", { class: "btn " + cls, target: "_blank", rel: "noopener", href: "https://claude.ai/new?q=" + encodeURIComponent(roughWords(e)), onclick: () => { ask().catch(() => {}); } }, label);
     return openJob() ? h("span", { class: "sm muted" }, "Your Claude is busy. Ask for the rough cut when it is done.") : btn(label, guard(async () => { await ask(); await flush(); await startHere(roughWords(e), e.id); }), cls);
   }
+  // ---- what the finished video would look like, with the clips made so far ----------
+  const polishWords = (e) => "Use my Workhouse connector and my Higgsfield connector. " + engineAsk(e) + " I asked to see the clips that are made so far as a finished video: have a checker go over every clip first, take out what went wrong, write down everything you take out, and join it like the real one. It is free: spend no credits and make nothing new.";
+  const polishBtn = (e, label, cls = "small") => btn(label, () => polishSheet(e), cls);
+  const cutSecs = (c) => `${Math.round(c.from * 10) / 10} to ${Math.round(c.to * 10) / 10} seconds`;
+  const backOf = (e) => (e.data.polishBack || []).filter((c) => { const s = doc(c.shot); return s && s.data.file === c.file; });
+  /** Ask for it: what was taken out last time with a tick on each, and a line for anything else. */
+  function polishSheet(e) {
+    const fin = videos(e).slice(-1)[0], last = fin || roughs(e).find((f) => f.data.polish), cuts = ((last && last.data.cuts) || []).filter((c) => { const s = doc(c.shot); return s && s.data.file === c.file; }), stay = backOf(e), want = new Set(), gone = new Set(), list = shots(e.id), made = list.filter(isClip);
+    const note = h("textarea", { rows: 2, maxlength: 1000, "aria-label": "Anything to change", placeholder: "For example: let the ending breathe a little longer" }); note.value = e.data.polishNote || "";
+    const body = () => ({ v: "polish", note: note.value.trim(), back: [...stay.filter((c) => !gone.has(c)), ...want].map(({ shot, file, from, to }) => ({ shot, file, from, to })) });
+    const label = fin ? "Put it together again, free" : "Make it look finished, free", busy = S.start && openJob();
+    const go = busy ? h("span", { class: "sm muted" }, "Your Claude is busy. Ask when it is done.") : !S.start ? h("a", { class: "btn hot", target: "_blank", rel: "noopener", href: "https://claude.ai/new?q=" + encodeURIComponent(polishWords(e)), onclick: () => { api(`doc/${e.id}/rough`, body()).then(() => sync(true)).catch((x) => toast(x.message || "That did not save.")); d.close(); } }, label)
+      : btn(label, guard(async () => { await api(`doc/${e.id}/rough`, body()); await flush(); d.close(); await startHere(polishWords(e), e.id); }), "hot");
+    const d = modal(fin ? "Change the cut" : "See it as a finished video", h("div", { class: "stack" },
+      h("p", { class: "muted" }, fin ? "The editor puts the video together again with the same clips." : `The ${count(made.length, "clip")} made so far, out of ${list.length} shots. A checker goes over every clip first. The editor takes out what went wrong, evens out the voices and joins it like the real one. It makes nothing new and spends no credits.`),
+      fin || e.data.musicFile ? null : h("p", { class: "sm muted" }, "No music is picked for this episode yet, so it will have none."),
+      cuts.length ? h("div", { class: "stack" }, h("strong", {}, "Taken out last time"), h("p", { class: "sm muted" }, "Tick anything you want back in."), cuts.map((c) => h("label", { class: "row nowrap cutrow" }, h("input", { type: "checkbox", onchange: (ev) => { ev.target.checked ? want.add(c) : want.delete(c); } }), h("span", {}, `Shot ${list.findIndex((s) => s.id === c.shot) + 1}, ${cutSecs(c)}: ${c.why}`)))) : null,
+      stay.length ? h("div", { class: "stack" }, h("strong", {}, "You put these back before"), h("p", { class: "sm muted" }, "Untick one to let the editor take it out again."), stay.map((c) => h("label", { class: "row nowrap cutrow" }, h("input", { type: "checkbox", checked: true, onchange: (ev) => { ev.target.checked ? gone.delete(c) : gone.add(c); } }), h("span", {}, `Shot ${list.findIndex((s) => s.id === c.shot) + 1}, ${cutSecs(c)}`)))) : null,
+      h("label", { class: "stack" }, "Anything to change? (optional)", note), h("div", { class: "row" }, go, btn("Cancel", () => d.close()))), { light: true });
+  }
+  /** Under a cut: what the editor took out, and what is still wrong, each with a way to the clip. */
+  function cutsBox(e, f) {
+    const cuts = f.data.cuts || [], flags = f.data.flags || []; if (!f.data.polish && !cuts.length && !flags.length) return null;
+    const list = shots(e.id), line = (c, text) => { const i = list.findIndex((s) => s.id === c.shot), old = i < 0 || list[i].data.file !== c.file; return h("div", { class: "row nowrap cutrow" }, h("span", { class: "sm grow" }, h("strong", {}, i < 0 ? `Shot ${c.n}` : `Shot ${i + 1}`), text, old ? h("span", { class: "muted" }, " This shot has changed since.") : null), i < 0 ? null : btn("See the clip", () => openShot(c.shot), "small")); };
+    return h("div", { class: "stack cutsbox" },
+      flags.length ? [h("strong", {}, "Still wrong, and could not be cut out"), h("p", { class: "sm muted" }, "Open the clip and press Needs changes to have it made again. You see the price first."), flags.map((c) => line(c, `${c.at ? ` at ${c.at} seconds` : ""}: ${c.why}`))] : null,
+      cuts.length ? h("details", { class: "stack" }, h("summary", {}, `Taken out: ${count(cuts.length, "piece")}, ${Math.round(cuts.reduce((n, c) => n + c.to - c.from, 0) * 10) / 10} seconds in all`), cuts.map((c) => line(c, `, ${cutSecs(c)}: ${c.why}`)), h("div", { class: "row" }, polishBtn(e, "Put something back"))) : h("p", { class: "sm muted" }, "The editor took nothing out."));
+  }
   // ---- the scoreboard: how often each step gets it right the first time ------------
   /** Read from the tries that are written down: nothing is typed in. It says which steps are ready to run without a person watching. */
   function scoreBox() {
@@ -1936,12 +1964,12 @@ Then tell me they are on the episode page, under Characters in this episode, whe
       h("p", { class: "sm muted narrow" }, "A step is ready to run by itself when at least 8 came out and 85 in 100 were right first time. Until then, keep the stop in front of it. " + ((S.takes || []).length >= 1000 ? "This counts the newest 1,000 tries." : "")));
   }
   const roughPanel = (e) => { const made = shots(e.id).filter(isClip); if (videos(e).length || made.length < 2) return null; const rc = roughs(e)[0];
-    return rc ? btn([icon("play"), "Watch the rough cut"], () => openFile(rc.id, roughs(e).map((x) => x.id)), "wide") : roughBtn(e, e.data.roughAskAt ? "Start Claude on the rough cut" : "Join it into a rough cut, free", "wide"); };
+    return rc ? btn([icon("play"), rc.data.polish ? "Watch the finished look" : "Watch the rough cut"], () => openFile(rc.id, roughs(e).map((x) => x.id)), "wide") : roughBtn(e, e.data.roughAskAt ? "Start Claude on the rough cut" : "Join it into a rough cut, free", "wide"); };
   /** The rough cut on the episode: watch it, or have the clips that are made joined, for free. */
   function roughRow(e, made) {
     if (videos(e).length || made.length < 2) return null;
     const rc = roughs(e)[0], newer = rc ? made.filter((x) => doc(x.data.file).created_at > rc.created_at).length : 0;
-    return h("div", { class: "row roughrow" }, rc ? [btn([icon("play"), "Watch the rough cut"], () => openFile(rc.id, roughs(e).map((x) => x.id)), "small hot"), h("span", { class: "sm muted" }, title(rc) + (newer ? `. ${count(newer, "clip")} changed since.` : "")), newer || Number(e.data.musicAt) > rc.created_at ? roughBtn(e, "Join it again, free") : null]
+    return h("div", { class: "row roughrow" }, rc ? [btn([icon("play"), rc.data.polish ? "Watch the finished look" : "Watch the rough cut"], () => openFile(rc.id, roughs(e).map((x) => x.id)), "small hot"), h("span", { class: "sm muted" }, title(rc) + (newer ? `. ${count(newer, "clip")} changed since.` : "")), newer || Number(e.data.musicAt) > rc.created_at ? roughBtn(e, "Join it again, free") : null]
       : e.data.roughAskAt ? [h("span", { class: "sm muted" }, "A rough cut is asked for."), roughBtn(e, "Start Claude on it")]
       : [roughBtn(e, "Join these into a rough cut, free"), h("span", { class: "sm muted" }, "One video of what is made so far. No credits.")]);
   }
@@ -2050,8 +2078,10 @@ Then tell me they are on the episode page, under Characters in this episode, whe
     const all = roughs(e), rc = all[0], made = shots(e.id).filter(isClip), newer = made.filter((x) => (doc(x.data.file) || {}).created_at > rc.created_at).length, stale = newer || Number(e.data.musicAt) > rc.created_at;
     const video = h("video", { src: src(rc), controls: true, playsinline: true, preload: "metadata", poster: thumb(rc) });
     return h("figure", { class: "player roughstage" }, video, h("figcaption", { class: "stack" },
-      h("div", { class: "row end" }, h("strong", { class: "grow" }, "Rough cut"), h("div", { class: "row" }, btn([icon("chat"), comments(rc.id).length ? `Comments ${comments(rc.id).length}` : "Comment on it"], () => openFile(rc.id, all.map((x) => x.id)), "small"), stale ? roughBtn(e, "Join it again, free") : null)),
-      h("p", { class: "sm muted" }, `The clips that are made so far, joined in story order. Added ${ago(rc.created_at)}.`, newer ? ` ${count(newer, "clip")} changed since.` : "", !newer && stale ? " The music changed since." : "", all.length > 1 ? ` ${count(all.length - 1, "older rough cut")} in Files.` : "", " Not the finished video.")));
+      h("div", { class: "row end" }, h("strong", { class: "grow" }, rc.data.polish ? "Finished look" : "Rough cut"), h("div", { class: "row" }, btn([icon("chat"), comments(rc.id).length ? `Comments ${comments(rc.id).length}` : "Comment on it"], () => openFile(rc.id, all.map((x) => x.id)), "small"), stale && !rc.data.polish ? roughBtn(e, "Join it again, free") : null)),
+      h("p", { class: "sm muted" }, rc.data.polish ? `What the finished video would look like with the clips it has so far. Added ${ago(rc.created_at)}.` : `The clips that are made so far, joined in story order. Added ${ago(rc.created_at)}.`, newer ? ` ${count(newer, "clip")} changed since.` : "", !newer && stale ? " The music changed since." : "", all.length > 1 ? ` ${count(all.length - 1, "older cut")} in Files.` : "", " Not the finished video."),
+      cutsBox(e, rc),
+      e.data.polishAskAt ? h("div", { class: "row" }, h("span", { class: "sm muted" }, "You asked to see it as a finished video."), openJob() ? null : polishBtn(e, "Start Claude on it")) : rc.data.polish && !stale ? null : h("div", { class: "row" }, polishBtn(e, rc.data.polish ? "Make it look finished again, free" : "Make it look finished, free", "hot"))));
   }
   /** What you watch before the clips exist: the storyboard played in order, with its pictures (previews count), its lines and its timing. */
   function boardStage(e, list) {
@@ -2094,7 +2124,7 @@ Then tell me they are on the episode page, under Characters in this episode, whe
     const swap = (id) => { watching.set(f.id, id); fig.replaceWith(playerFor(f)); };
     const video = h("video", { src: src(on), controls: true, playsinline: true, preload: "metadata", poster: thumb(on) });
     fig.append(video, h("figcaption", { class: "stack" }, h("div", { class: "row end" }, h("strong", { class: "grow" }, title(on)), h("div", { class: "row" }, heart(on), btn([icon("send"), "Send"], () => tell(on), "small"), btn([icon("chat"), comments(on.id).length ? `Comments ${comments(on.id).length}` : "Comment on it"], () => openFile(on.id), "small"), btn([icon("plus"), "New version"], () => newVersion(on, () => watching.delete(f.id)), "small"))),
-      st.list.length > 1 && h("div", { class: "row" }, seg("Version", st.list.map((x) => [x.id, `v${st.no(x)}`]).reverse(), on.id, swap), h("span", { class: "sm muted" }, on === st.last ? `Newest, added ${ago(on.created_at)}` : `Older version, added ${ago(on.created_at)}`)), verdict(on, video)));
+      st.list.length > 1 && h("div", { class: "row" }, seg("Version", st.list.map((x) => [x.id, `v${st.no(x)}`]).reverse(), on.id, swap), h("span", { class: "sm muted" }, on === st.last ? `Newest, added ${ago(on.created_at)}` : `Older version, added ${ago(on.created_at)}`)), on.episode_id && doc(on.episode_id) ? cutsBox(doc(on.episode_id), on) : null, verdict(on, video)));
     return fig;
   }
   const DOT = { "To do": "", "Making it": "making", "Got it": "got", Redo: "redo" };

@@ -464,3 +464,4 @@ section.folded>:not(.foldhead){display:none}section.folded{padding-bottom:0}
 .scoresec .sstate.near{background:var(--sun);color:#1a1228}.scoresec .sstate.warn{background:#b3261e;color:#fff}.sverd .sstate{justify-self:start}
 .novoice{background:var(--fill);border-radius:12px;padding:10px 12px;margin:0}
 @media (max-width:700px){.scorerow{grid-template-columns:1fr 3.2em;grid-template-areas:"name rate" "bar bar" "verd verd"}.scorerow>.stack.grow{grid-area:name}.scorerow .sbar{grid-area:bar}.scorerow .srate{grid-area:rate}.scorerow .sverd{grid-area:verd}}
+.cutsbox{padding-top:10px;border-top:1px solid var(--line)}.cutsbox summary{cursor:pointer;font-weight:600}.cutsbox .cutrow,.cutsbox details>.row{margin-top:10px}.cutrow{align-items:center;gap:10px}.cutrow .btn{flex:none}.cutrow input{flex:none}

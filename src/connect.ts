@@ -12,7 +12,7 @@
 import {
   type WorkEnv, type Doc, CLAIM_FOR, type Data, type Member, Fail, ID, KINDS, LABEL, TYPES, KIT_DIR,
   bulk, bump, claim, cleanData, importFile, extOf, getDoc, insert, link, log, media, nasHeaders, nasUrl, newId, now, readText, save, str, titleOf, view, picksOf, pickIdea } from "./workhouse";
-import { bringTry, saveMusic, elNo, elOf, endTurn, finishTake, isChar, nextStep, notePlan, recastStep, saveNewLook, saveNewVoice, savePreview, saveSheet, startTake } from "./engine";
+import { bringTry, cutNotes, saveMusic, elNo, elOf, endTurn, finishTake, isChar, nextStep, notePlan, recastStep, saveNewLook, saveNewVoice, savePreview, saveSheet, startTake } from "./engine";
 import { nextRequest, report } from "./start";
 
 const HOUR = 3600_000;
@@ -404,16 +404,24 @@ const TOOLS: Record<string, Tool> = {
     run: (env, me, a) => finishTake(env, me, a),
   },
   save_cut: {
-    title: "Save the finished cut", description: "Saves the put-together video of an episode from its Higgsfield link, for everyone to watch and approve. Save a fix as a new version: same title with v2, v3. With rough true it saves a rough cut of the clips made so far, which a person asked for on the episode.", write: true, need: ["episode_id", "url"], props: { episode_id: S("Episode id"), url: S("The Higgsfield link to the finished .mp4"), title: S("Title, with v2 for a second version (optional)"), rough: { type: "boolean", description: "true for a rough cut of the clips made so far, when next_step asked for one" }, done_by: OWN },
+    title: "Save the finished cut", description: "Saves the put-together video of an episode from its Higgsfield link, for everyone to watch and approve. Save a fix as a new version: same title with v2, v3. With rough true it saves a rough cut of the clips made so far, which a person asked for on the episode. With polish true it saves those clips cleaned up and joined like the finished video, when next_step asked for that.", write: true, need: ["episode_id", "url"], props: { episode_id: S("Episode id"), url: S("The Higgsfield link to the finished .mp4"), title: S("Title, with v2 for a second version (optional)"), rough: { type: "boolean", description: "true for a rough cut of the clips made so far, when next_step asked for one" }, polish: { type: "boolean", description: "true for the clips made so far, gone over and joined like the finished video, when next_step asked for it" },
+      cuts: { type: "array", maxItems: 80, description: "Every piece that was taken out of a clip", items: { type: "object", properties: { shot: { type: "number", description: "The shot's number on the storyboard" }, from: { type: "number", description: "From this second of the clip file" }, to: { type: "number", description: "To this second" }, why: { type: "string", description: "Why, in a few plain words" } }, required: ["shot", "from", "to", "why"] } },
+      flags: { type: "array", maxItems: 80, description: "What is still wrong and could not be cut out", items: { type: "object", properties: { shot: { type: "number", description: "The shot's number on the storyboard" }, at: { type: "number", description: "The second in the clip file" }, why: { type: "string", description: "What is wrong, in a few plain words" } }, required: ["shot", "why"] } }, done_by: OWN },
     async run(env, me, a) {
-      const e = await need(env, a.episode_id, "episode"), id = newId(), rough = a.rough === true, title = str(a.title, 200) || (rough ? `Rough cut of ${titleOf(e.data)}` : titleOf(e.data));
+      const e = await need(env, a.episode_id, "episode"), id = newId(), polish = a.polish === true, rough = a.rough === true || polish, title = str(a.title, 200) || (polish ? `Finished look of ${titleOf(e.data)}` : rough ? `Rough cut of ${titleOf(e.data)}` : titleOf(e.data));
       if (!/\.(mp4|mov|webm)(\?|$)/i.test(str(a.url, 1000))) throw new Fail(400, "That is not a link to a video.");
-      if (rough && !e.data.roughAskAt && !e.data.run) throw new Fail(409, "Nobody asked for a rough cut of this episode. A person asks on the episode in the Workhouse. Nothing was saved.");
+      if (polish && !e.data.polishAskAt) throw new Fail(409, "Nobody asked to see this episode as a finished video yet. A person asks on the episode in the Workhouse. Nothing was saved.");
+      if (rough && !polish && !e.data.roughAskAt && !e.data.run) throw new Fail(409, "Nobody asked for a rough cut of this episode. A person asks on the episode in the Workhouse. Nothing was saved.");
       await importFile(env, me.email, { id, url: a.url, name: title, show_id: e.show_id, episode_id: e.id, quiet: true, data: { type: rough ? "rough" : "episode", title } });
+      // What was taken out and what is still wrong stays with this cut. The ask is answered, the wishes (polishBack, polishNote) stay for the next one.
+      const said = await cutNotes(env, e.id, a);
+      if (polish || said.cuts.length || said.flags.length) await env.DB.prepare("UPDATE work_docs SET data = json_set(data, '$.polish', json(?1), '$.cuts', json(?2), '$.flags', json(?3)) WHERE id = ?4").bind(polish ? "true" : "false", JSON.stringify(said.cuts), JSON.stringify(said.flags), id).run();
+      if (polish || !rough) await env.DB.prepare("UPDATE work_docs SET data = json_remove(data, '$.polishAskBy', '$.polishAskAt') WHERE id = ?").bind(e.id).run();
       if (rough) await env.DB.prepare("UPDATE work_docs SET data = json_remove(data, '$.roughAskBy', '$.roughAskAt') WHERE id = ?").bind(e.id).run();
       else await save(env, me.email, await getDoc(env, e.id), { set: { stage: "Edit" } });
-      await env.DB.batch([wrote(env, me, id, rough ? `joined a rough cut of "${titleOf(e.data)}"` : `finished a cut of "${titleOf(e.data)}"`), bump(env)]);
-      await endTurn(env, me, e.id, "cut", { what: rough ? "Joined a rough cut" : "Put the cut together", ref: id, by: a.done_by });
+      await env.DB.batch([wrote(env, me, id, polish ? `showed "${titleOf(e.data)}" as a finished video, with the clips made so far` : rough ? `joined a rough cut of "${titleOf(e.data)}"` : `finished a cut of "${titleOf(e.data)}"`), bump(env)]);
+      await endTurn(env, me, e.id, "cut", { what: polish ? "Made the finished look" : rough ? "Joined a rough cut" : "Put the cut together", ref: id, by: a.done_by });
+      if (polish) return `Saved the finished look [id ${id}], with ${said.cuts.length} taken out and ${said.flags.length} flagged. It is at the top of the episode in the Workhouse, with both lists under it. ${SEE}`;
       return rough ? `Saved the rough cut [id ${id}]. It is on the episode in the Workhouse, above the clips, for the person to watch. ${SEE}` : `Saved the cut [id ${id}]. It is on the Watch tab for everyone to approve. ${SEE}`;
     },
   },

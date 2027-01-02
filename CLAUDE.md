@@ -584,6 +584,11 @@ after `authenticate()`, and calls `workBackup()` (nightly) and `workDigest()` (1
   Home points at a thrown out clip that waits for a look. Scoreboard (`scoreBox()` on the crew page, folds like the episode sections): from `work_takes` alone, how many of each
   kind were right first time, tries for each one finished, credits thrown out, clips by length, and how often a person used a clip the checker threw out (`overruled`, kept parts).
   A step reads "Ready to run by itself" at 8 or more with 85 in 100 right first time. It decides nothing by itself: it tells a person which stop they can take away.
+  Finished look: `POST doc/:id/rough` {v: polish, note, back} (`askPolish()`; `polishAskBy`, `polishAskAt`, `polishNote`, `polishBack`, server only; page `polishSheet()`, "Make it look finished, free")
+  asks for the clips made so far as a finished video. `next_step` hands a free job: the checker goes over every clip (`REVIEW`: what may be taken out, what stays, never cut into a line), the editor cuts
+  and joins with theme, music and even voices, a checker looks once more. `save_cut` with `polish: true` (refused when nobody asked) saves a file of type `rough` with `polish`, `cuts` [{shot, n, file, from,
+  to, why}] and `flags` [{shot, at, why}] (`cutNotes()`), shown under the video by `cutsBox()`. A piece put back is kept in `polishBack` for as long as the shot has the same clip. The real final cut gets
+  the same review and lists, and putting a piece back there makes `behind` / `cutBehind()` true, so it is joined again. Clips a person said are good (`overruled`) are never cut.
   Length: `data.mins` on an episode is how long the person wants the story, in minutes (`lengthSheet()` on the page: a short, one part, a full episode, or any number; the
   connector's `start_episode`, `save_episode` and `save_concept` take `minutes`). The script, storyboard and wireframe jobs carry it, and the page says so when the storyboard
   misses it by more than 15%. Long takes: shots run 4 to 30 seconds, talking scenes as steady shots. Setups: shots with the same `data.setup` in the same place share one start
