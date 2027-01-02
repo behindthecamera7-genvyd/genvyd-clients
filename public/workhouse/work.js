@@ -2023,6 +2023,7 @@ Then tell me they are on the episode page, under Characters in this episode, whe
       ["play", e.data.noRough ? "When a part is in: join a rough cut by itself" : "When a part is in: do not join a rough cut", () => setField(e, "noRough", !e.data.noRough)],
       [fin ? "back" : "star", fin ? "Not finished after all" : "Mark it finished", () => setField(e, "stage", fin ? "Edit" : "Done")], ["trash", "Move to trash", trashIt(e, () => go(showHash(e.show_id, "episodes"))), "bad"]]);
     const stage = finals.length ? finals.map(playerFor)
+      : roughs(e).length ? [roughStage(e), list.length ? boardStage(e, list) : null]
       : list.length ? boardStage(e, list)
       : h("div", { class: "stack" }, h("h2", {}, "What happens"), quiet(e, "pitch", note, { class: "quiet sheet", placeholder: "Tell it like you'd tell a friend. A few lines is plenty.", "aria-label": "What happens in this episode" }, true));
     const scenes = scenesOf(e.id).filter((s) => s.head).length, secs = list.reduce((n, s) => n + shotSecs(s), 0);
@@ -2043,6 +2044,14 @@ Then tell me they are on the episode page, under Characters in this episode, whe
     const done = !no.length && !wait.length;
     return h("div", { class: "verdict" + (done ? " done" : no.length ? " redo" : "") }, h("div", { class: "row" }, h("button", { type: "button", class: "btn small", "aria-pressed": String(yes.includes(me)), onclick: () => set({ v: yes.includes(me) ? "" : "yes" }) }, yes.includes(me) ? "Approved" : "Approve"), h("button", { type: "button", class: "btn small", "aria-pressed": String(no.includes(me)), onclick: () => (no.includes(me) ? set({ v: "" }) : ask()) }, "Needs changes")),
       h("p", { class: "sm" }, done ? "Approved by everyone" : [no.length && `Changes asked by ${said(no)}`, yes.length && `Approved by ${said(yes)}`, wait.length && (yes.length || no.length) && `Waiting on ${said(wait)}`].filter(Boolean).join(". ") || "Not approved yet"));
+  }
+  /** The newest rough cut, first thing on the episode until there is a finished video. The storyboard stays right under it. */
+  function roughStage(e) {
+    const all = roughs(e), rc = all[0], made = shots(e.id).filter(isClip), newer = made.filter((x) => (doc(x.data.file) || {}).created_at > rc.created_at).length, stale = newer || Number(e.data.musicAt) > rc.created_at;
+    const video = h("video", { src: src(rc), controls: true, playsinline: true, preload: "metadata", poster: thumb(rc) });
+    return h("figure", { class: "player roughstage" }, video, h("figcaption", { class: "stack" },
+      h("div", { class: "row end" }, h("strong", { class: "grow" }, "Rough cut"), h("div", { class: "row" }, btn([icon("chat"), comments(rc.id).length ? `Comments ${comments(rc.id).length}` : "Comment on it"], () => openFile(rc.id, all.map((x) => x.id)), "small"), stale ? roughBtn(e, "Join it again, free") : null)),
+      h("p", { class: "sm muted" }, `The clips that are made so far, joined in story order. Added ${ago(rc.created_at)}.`, newer ? ` ${count(newer, "clip")} changed since.` : "", !newer && stale ? " The music changed since." : "", all.length > 1 ? ` ${count(all.length - 1, "older rough cut")} in Files.` : "", " Not the finished video.")));
   }
   /** What you watch before the clips exist: the storyboard played in order, with its pictures (previews count), its lines and its timing. */
   function boardStage(e, list) {
